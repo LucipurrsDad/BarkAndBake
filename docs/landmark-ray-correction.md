@@ -1,0 +1,59 @@
+# Experimental landmark correction and sparse rays
+
+**Result:** Local correction reduced held-out 3D error on a known damaged mesh, but the safe shifts on saved Hunyuan meshes did not improve independent landmarks or visibly resolve garbling. Equal-budget sparse ray reconstruction improved the ambient-occlusion buffers on several controls without improving the winning mesh over dense rays. A separate material-projection bug was reproduced and fixed.
+
+## Landmark correction on saved raw meshes
+
+The [independent GitHub landmark workflows](https://github.com/LucipurrsDad/BarkAndBake/actions) succeeded: [known-landmark A/B](https://github.com/LucipurrsDad/BarkAndBake/actions/runs/46473447642), [radial mesh](https://github.com/LucipurrsDad/BarkAndBake/actions/runs/46474529562), and [research inspection](https://github.com/LucipurrsDad/BarkAndBake/actions/runs/46481553469). Their user-reported **80.1%** (0.042465 → 0.008463) and **5.24%** improvements, clean geometry identity, isolated false-match rejection and unchanged triangle orientation apply to those authored controls. They are different tests from the 3D mesh run below.
+
+The prototype consumes the same raw mesh that would feed remeshing and texture baking; it runs only on separate local copies for this audit. It first estimates a small view-plane similarity from the reference and clay outlines. This adjusts the image registration without moving vertices, and does not resolve an ambiguous perspective or Z. Local candidates require a supported view pixel on the saved camera, a 2–22 px residual, bounded displacement, and two or more usable handles. DINOv2 with geometric gating was tested with manual seeds and with automatic structural seeds (high-curvature points on the alpha outline; interior pigmentation and reflections never seed this pass). The consensus variant also requires SuperPoint + LightGlue to hit a supported surface within 11 px of the DINOv2 proposal. Independent manual `hold` points never fit the field, and the automatic source queries exclude their 22 px neighborhoods.
+
+Each handle gives a barycentric surface location and view-plane displacement with zero invented view depth. A compact 10.5%-of-extent geodesic radius and smoothly decaying weights restrict movement to the connected surface near the handle. Scale back a proposal when needed and check unchanged indices and closedness status, triangle orientation/area, PyMeshLab self-intersection face selections, the matched silhouette, and three off-axis silhouette retentions. The intersection check detects new flagged faces or edits to existing flagged faces; it does not recover exact face-pair intersection graphs. Track accessory witnesses separately and inspect the clay comparisons. Reject unsupported registrations and keep both the original and any rejected preview clearly marked.
+
+- **Known local distortion:** four mesh vertices fit the edit and 144 independent vertices score it. RMSE fell from **0.009017 to 0.004095 (54.6%)** with 50% of the proposed displacement. Unaffected disconnected accessory vertices and the clean identity control were unchanged. No reversed triangles or intersection faces passed the checks. The pure registration control (14 px X, −10 px Y) improved silhouette IoU **0.875 → 0.955** without a mesh edit; the residual also shows registration is imperfect.
+- **Real raw assets:** compare photo, the original and filtered candidate side by side. The largest geometrically admissible moves were small. All listed real hold scores were unchanged. The benchmark does not establish a geometry improvement or whether moving interior surface points would preserve the original material or identity after baking.
+
+| Fixture | Outline overlap after registration | Admissible experimental edits | Max move (original scene extent) | Independent point RMSE before → after |
+| --- | ---: | --- | ---: | ---: |
+| Assman | .876 | Automatic DINOv2, with/without LightGlue | 0.15% | 16.18 → 16.18 px |
+| ChiKaren | .856 | Named and automatic DINOv2 variants | 0.31% | 35.51 → 35.51 px |
+| Cut-off Chihuahua | .485 | None | — | Unavailable: absent parts |
+| Neko fishing | .357 | None | — | 74.86 → 74.86 px, weak registration |
+| Gemstone | .930 | Named DINOv2 only; no automatic seed passed the curvature gate | 0.26% | 16.52 → 16.52 px |
+| Copper locomotive | .770 | Automatic DINOv2 with LightGlue | 0.13% | 22.32 → 22.32 px |
+
+Larger proposals folded triangles locally (e.g. two reversed on ChiKaren and 12 on gemstone at full fraction). Admissible candidates had zero flagged intersections and no reversals. The failed Chihuahua offered no eligible handles, and a local plane correction could not add its missing face depth. ChiKaren's mouth cavity still needs better correspondence or independent depth evidence. No Beta or production deformation route is enabled.
+
+## AMD technologies and the independent approximation
+
+- [FidelityFX Denoiser 1.3](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/denoiser/) has separate analytical shadow/reflection pipelines. It uses G-buffer depth/normals, motion-vector reprojection, disocclusion and history rejection, variance-guided spatial passes (including edge-avoiding à trous for shadows), and variable-rate reflection tracing. Its published assumptions are about rendering moving frames.
+- [AMD FSR Ray Regeneration](https://gpuopen.com/amd-fsr-rayregeneration/) is a separate ML denoiser for effects such as direct/indirect diffuse, specular, light visibility, and occlusion. AMD documents its RX 9000/DirectX 12/Windows ray-regeneration target; it was **not used** here. [FSR Radiance Caching](https://gpuopen.com/amd-fsr-radiancecaching/) is a separate illumination technology.
+- The local experiment is independent CPU Blender BVH code. It holds fresh primary, direct-shadow and next-hit rays fixed. Compare conventional **2 hemisphere rays per foreground pixel** to a quarter-grid with up to 8 per anchor, with the final count adjusted so uncached hemisphere rays match exactly. On the same samples compare nearest fill against an edge-preserving filter using view depth, normals, connected chart, direct visibility, spatial distance and confidence. Reallocate half the sparse anchors around geometric edges, direct-shadow transitions and a structural hint without changing the ray count. A product SDK, machine learning, temporal motion vectors, or more bounces are not required by the experiment.
+- Reuse applies to raw anchors only, at fixed sampling settings, camera and light, with the same first-hit face, sample count, position and normal. Swept geometry plus a conservative lighting column invalidate affected entries; filtering uses current buffers. Cached and fresh anchors were bit-exact on each tested edit. Savings on the tested next iteration were limited: 248/6,904 rays on the cavity, 16/6,144 on the thin surface, and 0/6,144 at the sharp corner. This is checked local evidence reuse, not an AMD radiance cache or a proof of safety for arbitrary geometry.
+
+### Matched-budget geometry results
+
+Select and export an **actual** candidate mesh for each method from the same six-step displacement family. Score photometric fit with the same renderer and light and an independently phased 80-sample target; also record true geometry RMSE, held-out side-view point error, triangle orientation/area and intersection checks. The combined row adds an independently projected but deliberately noisy landmark constraint. The field family is known for each authored fixture, making this a controlled inverse problem, not open-ended shape recovery.
+
+| Control | Raw geometry RMSE | Dense 2-ray | Uniform sparse, guided | Adaptive sparse, guided | Adaptive + landmark |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Under-carved cavity | .03293 | .00492 | .00492 | .00492 | .00442 |
+| Displaced thin surface | .06300 | .01300 | .01300 | .01300 | .01300 |
+| Displaced sharp corner | .06300 | .00600 | .00600 | .00600 | .00600 |
+| Clean cavity + 319 painted-shadow pixels | .00000 | .02802 | .01868 | .02802 | .01868 |
+
+Before correction, adaptive-guided AO MAE went **.01433 → .00587** on the cavity, **.08160 → .03527** on the thin control (uniform guided was better at **.03394**), and **.11767 → .10463** on the sharp corner, versus dense at equal ray budgets. Buffer accuracy improved more than geometry accuracy: dense and both guided sparse variants chose the same result on the first three controls. Direct-only already tied the best result on all three, including `.00442` for the cavity. The combined cue helped on one cavity relative to ray-only but did not fix the painted-shadow failure. Masking painted pixels with **known material information** retained the clean mesh exactly; the algorithm did not infer that material mask. No winners introduced reversed triangles or intersection faces on these fixtures. None of the ray results justify autonomous photometric deformation of an unknown single-image mesh.
+
+The guarded final CPU suite peaked at 563 MiB kernel-accounted RAM and used no GPU. An independent Blender replay matched every numerical ray buffer and ray count bit-for-bit on the existing dense and stride-four paths versus the prior worker. Reimport verified unchanged face arrays and watertightness for 41 tested GLBs, including nonzero edits in all admissible real candidates. GPU landmark models and the material test ran sequentially under the shared watchdog and released RAM/VRAM before the next acquisition.
+
+## Material segmentation bug (`back_right`, x=672)
+
+The original saved generation was unavailable, so its exact historical input could not be replayed. A controlled textured mesh reproduced the same **pre-fix x index 672** independently of image format.
+
+Mesh coordinates are normalized by maximum object-space extent. At 135° (`back_right`), the horizontal screen component combines X and Z; its diagonal range can exceed the 640-pixel view even when each object axis fits. View rasterization bounds writes, but the old atlas sampler projected each UV texel's triangle/barycentric point, cast to integer, and indexed `faces`/`depth` directly. A negative coordinate could also truncate toward zero or wrap on integer indexing. The fix fits oversized views back inside the raster without altering cameras that already fit, rejects off-view floating coordinates **before** indexing, and verifies a frontmost owned sample. It does not clamp a texel to a different surface. The 640×640 face/depth/CLIPSeg buffers belong to the projected mesh view; the decoded reference is separately boxed into a 640×640 frame and can only guide registration and score blending.
+
+CLI PIL opens the initial GIF frame unless something explicitly seeks another; downstream reference conversion builds a fixed-size RGBA/RGB canvas. The controlled two-frame GIF and its identical still produced identical atlas evidence with a fixed segmenter. The cached real CLIPSeg model also completed all ten views on ROCm, including the formerly failing diagonal. The original animation was not available to determine which exact pixels its UI decoder selected, but GIF decoding is not required for this index failure.
+
+## Available source
+
+This repository includes the independent [ray allocation and reconstruction math](../tools/ray_reconstruction.py), [landmark proposal methods](../scripts/landmark_vision.py), and the [Linux supervisor](supervisor.md). Running the complete A/B suite requires the local integration, source views, camera manifests, and saved meshes. The material fix was verified in that integration and is not part of this repository's standalone tools or the older packaged release. See [reference preparation](reference-preparation.md) and the [landmark correspondence study](landmark-vision.md) for protocols and metrics.
