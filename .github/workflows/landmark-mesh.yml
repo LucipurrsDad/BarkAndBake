@@ -1,0 +1,50 @@
+name: Landmark mesh controls
+on:
+  push:
+    paths: ['.github/workflows/landmark-mesh.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mesh:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Automatic contour landmark controls
+        run: |
+          python - <<'PY'
+          import math, statistics
+          N=128
+          angles=[2*math.pi*i/N for i in range(N)]
+          def radius(a): return 1+.15*math.cos(3*a)+.08*math.sin(5*a)
+          ref=[radius(a) for a in angles]
+          def detect(r):
+              return [i for i in range(N) if (r[i]>r[(i-1)%N] and r[i]>r[(i+1)%N]) or (r[i]<r[(i-1)%N] and r[i]<r[(i+1)%N])]
+          def dist(i,j): return min(abs(i-j),N-abs(i-j))
+          for case in ('clean','local','missing','global_scale'):
+              src=[r*(1-.10*math.exp(-dist(i,24)**2/80)) if case=='local' else r for i,r in enumerate(ref)]
+              if case=='missing': src=[1.0]*N
+              if case=='global_scale': src=[r*1.1 for r in ref]
+              # Known centered orthographic camera; normalize global scale separately.
+              if case=='global_scale': src=[r/1.1 for r in src]
+              a,b=detect(ref),detect(src)
+              matches=[]
+              for i in a:
+                  if not b: continue
+                  j=min(b,key=lambda j:dist(i,j))
+                  if dist(i,j)<=5 and min(a,key=lambda k:dist(k,j))==i:
+                      matches.append((i,j))
+              # Use alternating detected features for fit and independent validation.
+              train=matches[::2]; hold=matches[1::2]
+              def correction(i):
+                  w=[math.exp(-dist(i,j)**2/40) for k,j in train]
+                  return max(-.12,min(.12,sum(v*(ref[k]-src[j]) for v,(k,j) in zip(w,train))/(sum(w)+.1)))
+              candidate=[r+correction(i) for i,r in enumerate(src)]
+              def rmse(r): return math.sqrt(statistics.mean((x-y)**2 for x,y in zip(r,ref)))
+              # Radial fan mesh: all signed triangle areas must remain positive.
+              areas=[candidate[i]*candidate[(i+1)%N]*math.sin(2*math.pi/N)/2 for i in range(N)]
+              assert min(areas)>0
+              print(case,'matches',len(matches),'heldout',len(hold),'before',rmse(src),'after',rmse(candidate),'min_area',min(areas))
+              if case in ('clean','global_scale'): assert rmse(candidate)<1e-12
+              if case=='missing': assert not matches and candidate==src
+          print('Exploratory radial fan mesh only; no real Hunyuan mesh or general camera registration validated.')
+          PY
