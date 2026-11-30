@@ -12,19 +12,22 @@ import uvicorn
 
 from bark_and_bake.backends import DisconnectedBackend, HunyuanConfig, HunyuanWorker
 from bark_and_bake.controller import SessionController
+from bark_and_bake.model_library import ModelLibrary
 from bark_and_bake.reference import UPLOAD_LIMIT, bark_animation
 from bark_and_bake.storage import AssetStorage
 from bark_and_bake.ui import MainWindow
 
 
 class Application:
-    def __init__(self, store: Path, state: Path, config: HunyuanConfig | None, *, dark: bool = True):
+    def __init__(self, store: Path, state: Path, config: HunyuanConfig | None, *,
+                 dark: bool = True, library: ModelLibrary | None = None):
         self.storage = AssetStorage(store)
         self.state = state
         self.state.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.backend = HunyuanWorker(config, self.storage, self.state / "jobs") if config else DisconnectedBackend()
+        self.backend = HunyuanWorker(config, self.storage, self.state / "jobs", library) if config else DisconnectedBackend()
         self.controller = SessionController(self.backend, self.storage)
         self.dark = dark
+        self.library = library
 
     def web_app(self, window: MainWindow) -> FastAPI:
         ui = window.build()
@@ -68,7 +71,7 @@ class Application:
             if not preference_key.exists():
                 preference_key.touch(mode=0o600)
                 preference_key.write_text(token_hex(32))
-            window = MainWindow(self.controller, preference_key.read_text(), dark=self.dark)
+            window = MainWindow(self.controller, preference_key.read_text(), dark=self.dark, library=self.library)
             app = self.web_app(window)
             try:
                 uvicorn.run(app, host=host, port=port, access_log=False)

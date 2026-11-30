@@ -19,6 +19,7 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=7862)
     parser.add_argument("--backend-model", default="tencent/Hunyuan3D-2.1")
     parser.add_argument("--backend-subfolder", default="hunyuan3d-dit-v2-1")
+    parser.add_argument("--model-library", type=Path, help="Local directory of trusted single-view Hunyuan shape checkpoints.")
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--enable-text-reference", action="store_true")
     parser.add_argument("--shape-only-backend", action="store_true")
@@ -38,18 +39,31 @@ def main() -> None:
         parser.error("The guarded application scope is unavailable. Launch without --scoped.")
     from bark_and_bake.application import Application
     from bark_and_bake.backends import HunyuanConfig
+    from bark_and_bake.model_library import ModelLibrary
 
     state = args.state_dir.expanduser().resolve()
     saves = args.save_dir.expanduser().resolve()
     if saves == Path.home() or saves.is_relative_to(state) or state.is_relative_to(saves):
         parser.error("Use dedicated, separate application state and saved-asset directories.")
+    library = None
+    if args.model_library:
+        if not args.backend_root or "mv" in args.backend_model:
+            parser.error("--model-library requires a single-view Hunyuan backend.")
+        try:
+            library = ModelLibrary(args.model_library)
+        except (OSError, ValueError) as error:
+            parser.error(f"Could not open the model library: {error}")
+        if library.root == Path.home() or any(
+            library.root.is_relative_to(path) or path.is_relative_to(library.root) for path in (saves, state)
+        ):
+            parser.error("Use a dedicated model library outside application state and saves.")
     backend = None
     if args.backend_root:
         root = args.backend_root.expanduser().resolve()
         # Do not resolve the Python symlink: venv discovery depends on its directory.
         runtime = args.backend_python or root / ".venv/bin/python"
         weights = args.real_esrgan or root / "hy3dpaint/ckpt/RealESRGAN_x4plus.pth"
-        flags = ["--model_path", args.backend_model, "--subfolder", args.backend_subfolder, "--device", args.device]
+        flags = ["--device", args.device]
         if args.enable_text_reference:
             flags.append("--enable_t23d")
         if args.shape_only_backend:
@@ -58,10 +72,10 @@ def main() -> None:
             root / "gradio_app.py", runtime.expanduser().absolute(), weights.expanduser().resolve(),
             state / "original-animation", args.hf_modules_cache, tuple(flags),
             multi_view="mv" in args.backend_model, text_reference=args.enable_text_reference,
-            texturing=not args.shape_only_backend,
+            texturing=not args.shape_only_backend, model_path=args.backend_model, subfolder=args.backend_subfolder,
         )
     try:
-        Application(saves, state, backend).run("127.0.0.1", args.port)
+        Application(saves, state, backend, library=library).run("127.0.0.1", args.port)
     except (OSError, RuntimeError) as error:
         parser.exit(1, f"Bark & Bake: {error}\n")
 

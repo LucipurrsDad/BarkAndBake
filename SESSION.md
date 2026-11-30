@@ -1,6 +1,6 @@
 # Public source status
 
-**Build stage:** Standalone independent Gradio preview qualified on the tested ROCm setup; production launcher retained.
+**Build stage:** Local model-library draft in a separate checkout. The installed standalone preview remains in use.
 
 ## Completed
 
@@ -19,9 +19,18 @@
 - Published the standalone preview to `main`. Added the measured strict,
   recovered, and pre-inpaint unresolved UV coverage to the README and
   documented the separate recovery contributions in the validation report.
+- Added an opt-in local Hunyuan checkpoint picker beside the backend label,
+  using the existing guarded worker and separate shape/paint settings.
+- Verified the draft's boot and actual stock checkpoint discovery in a
+  separate CPU-only frontend. Ran all 15 CPU tests without starting inference.
+- Reviewed open-weight candidates for the 16 GB AMD workflow, distinguishing
+  installed controls, checkpoint compatibility, and unreleased native adapters.
 
 ## Next
 
+- Check the library's existing stock checkpoint as a shape-only control, then
+  test the standard Hunyuan3D-2mini. Qualify native Pixal3D and TRELLIS.2
+  separately before modifying the installed preview.
 - Validate landmark or ray-driven correction on additional real assets with independent views before considering production integration.
 - Broaden frontend preview testing to more ROCm configurations. Any future
   integrated backend distribution needs a separate license and asset review.

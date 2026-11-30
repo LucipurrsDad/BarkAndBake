@@ -7,6 +7,7 @@ from pathlib import Path
 import gradio as gr
 
 from bark_and_bake.controller import Session, SessionController
+from bark_and_bake.model_library import ModelLibrary
 from bark_and_bake.models import (
     BackendError, ExportRequest, FinishingRequest, GenerationRequest, MaterialRequest, Operation, PaintSettings,
     ShapeSettings,
@@ -17,10 +18,12 @@ from hy3dpaint.residency import status
 
 
 class MainWindow:
-    def __init__(self, controller: SessionController, preferences_key: str, *, dark: bool = True):
+    def __init__(self, controller: SessionController, preferences_key: str, *,
+                 dark: bool = True, library: ModelLibrary | None = None):
         self.controller = controller
         self.cap = controller.backend.capabilities
         self.preferences_key = preferences_key
+        self.library = library
         self.theme = gr.themes.Soft(primary_hue="orange", secondary_hue="amber", neutral_hue="zinc",
                                     font=["system-ui", "sans-serif"])
         self.css = "" if not dark else """
@@ -55,12 +58,15 @@ class MainWindow:
     def _generation_callback(self, op):
         def run(image, name, steps, guidance, seed, octree, chunks, randomize, background, paint_faces,
                 paint_steps, automatic, contour, strength, iterations, rays, bark, prompt, front, back, left,
-                right, session, progress=gr.Progress()):
+                right, local_model, session, progress=gr.Progress()):
+            if self.library is not None and local_model is None:
+                raise gr.Error("Choose a shape model or Configured default before generating.")
             request = GenerationRequest(
                 op, None if self.cap.multi_view else image, name or "",
                 ShapeSettings(steps, guidance, seed, octree, chunks, randomize, background),
                 PaintSettings(paint_faces, paint_steps), automatic, contour, strength, iterations, rays, bark,
                 prompt or None, (front, back, left, right) if self.cap.multi_view else (None,) * 4,
+                local_model or None,
             )
             result = self._run(session, request, progress)
             return *self._result(result), result.seed, "Complete · backend worker resources reclaimed."
@@ -136,6 +142,25 @@ class MainWindow:
                 "# Bark & Bake\nReference to mesh · local 3D workspace  \n"
                 f"**Backend:** {self.controller.backend.name}", elem_id="brand",
             )
+            if self.library is None:
+                local_model = gr.State()
+            else:
+                with gr.Row():
+                    local_model = gr.Dropdown(self.library.choices(), value="", label="Shape model",
+                                              info="Uses the connected Hunyuan worker and its configured paint model.")
+                    reload_models = gr.Button("Refresh models", size="sm", scale=0)
+                with gr.Accordion("Add a local shape model", open=False):
+                    gr.Textbox(value=str(self.library.root), label="Model library folder", interactive=False)
+                    gr.Markdown("Put a trusted single-view checkpoint folder containing `config.yaml` and "
+                                "`model.fp16.ckpt` in this library, then select **Refresh models**. "
+                                "The selection applies to your next generation.")
+
+                def refresh_models(selected):
+                    choices = self.library.choices()
+                    value = selected if any(value == selected for _, value in choices) else None
+                    return gr.update(choices=choices, value=value)
+
+                reload_models.click(refresh_models, local_model, local_model, queue=False, api_visibility="private")
             with gr.Row():
                 with gr.Column(scale=4, min_width=325):
                     with gr.Group():
@@ -258,7 +283,7 @@ class MainWindow:
                           outputs=[image, background, advice], api_visibility="private", queue=False)
             generation_inputs = [image, name, steps, guidance, seed, octree, chunks, randomize, background,
                                  paint_faces, paint_steps, automatic, contour, strength, iterations, rays, bark,
-                                 prompt, front, back, left, right, session]
+                                 prompt, front, back, left, right, local_model, session]
             assets = [preview, geometry, report, original, package, ray_files]
             for button, op in ((shape_btn, Operation.SHAPE), (paint_btn, Operation.TEXTURED)):
                 button.click(self._generation_callback(op), generation_inputs, [*assets, seed, workflow],

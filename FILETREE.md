@@ -21,6 +21,7 @@
 │   ├── application.py                     # Frontend composition, mounting and instance ownership
 │   ├── backends.py                        # Typed backend protocol and out-of-process Hunyuan adapter
 │   ├── controller.py                      # Session, reset and cancellation ownership
+│   ├── model_library.py                   # Trusted local Hunyuan shape checkpoint discovery
 │   ├── models.py                          # Requests, results, capabilities and validation
 │   ├── reference.py                       # Image preparation and original procedural artwork
 │   ├── storage.py                         # Safe discovery and presentation of saved assets
@@ -31,6 +32,7 @@
 │   ├── application-licenses.md            # Independent and external dependency terms
 │   ├── application-validation.md          # Locked A/B protocol and acceptance evidence
 │   ├── backend-interface.md               # Typed contract and legacy worker interchange
+│   ├── model-lab.md                       # Model picker setup and hardware-specific evaluation plan
 │   ├── reference-preparation.md           # Exact chromakey, training audit and framing evidence
 │   ├── landmark-vision.md                 # Landmark correspondence benchmark
 │   ├── landmark-ray-correction.md         # Geometry, ray reconstruction and projection findings

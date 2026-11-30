@@ -107,6 +107,7 @@ class GenerationRequest:
     barking: bool = True
     caption: str | None = None
     views: tuple[Image.Image | None, ...] = (None, None, None, None)
+    local_model: str | None = None
 
     def validate(self) -> None:
         if self.operation not in (Operation.SHAPE, Operation.TEXTURED):

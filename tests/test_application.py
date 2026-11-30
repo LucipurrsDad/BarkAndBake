@@ -19,6 +19,7 @@ from PIL import Image
 from bark_and_bake.application import Application
 from bark_and_bake.backends import DisconnectedBackend, HunyuanConfig, HunyuanWorker, read_record
 from bark_and_bake.controller import Session, SessionController
+from bark_and_bake.model_library import ModelLibrary
 from bark_and_bake.models import (
     BackendError, Cancelled, Capabilities, ExportRequest, GenerationRequest, Operation, Result, ShapeSettings,
 )
@@ -195,6 +196,47 @@ class ApplicationTests(unittest.TestCase):
         with self.assertRaisesRegex(BackendError, "RealESRGAN checkpoint is missing"):
             worker.run(request, Event(), lambda *_: None)
         self.assertEqual(list(worker.queue_root.iterdir()), [])
+
+    def test_checkpoint_library_and_worker_flags(self):
+        root = self.root / "checkpoints"
+        shape = root / "Model family" / "Shape v1"
+        shape.mkdir(parents=True)
+        (shape / "config.yaml").write_text("model: {}")
+        (shape / "model.fp16.ckpt").write_bytes(b"test")
+        library = ModelLibrary(root)
+        key = "Model family/Shape v1"
+        self.assertEqual(library.choices(), [("Configured default", ""), (key, key)])
+        self.assertEqual(library.checkpoint(key), shape)
+        (root / "alias").symlink_to(shape, target_is_directory=True)
+        for invalid in ("alias", "../checkpoints/Model family/Shape v1", str(shape)):
+            with self.assertRaises(ValueError):
+                library.checkpoint(invalid)
+
+        config = HunyuanConfig(self.root / "unused.py", Path("/usr/bin/python3"), None, self.root / "art",
+                               model_path="default/model", subfolder="default-shape")
+        backend = HunyuanWorker(config, self.storage, self.root / "jobs", library)
+        selected = replace(self.request, local_model=key)
+        with patch.dict(os.environ, {"BARK_WORKER_SCOPE": "test.scope"}):
+            default_command, _ = backend._command(Operation.SHAPE, self.root / "request.json")
+            command, _ = backend._command(Operation.SHAPE, self.root / "request.json",
+                                          backend._model_folder(selected))
+        self.assertEqual(default_command[default_command.index("--model_path") + 1], "default/model")
+        self.assertEqual(command[command.index("--model_path") + 1], str(shape.parent))
+        self.assertEqual(command[command.index("--subfolder") + 1], "Shape v1")
+        self.assertIn("scripts.watchdog", command)
+        self.assertNotIn("--texgen_model_path", command)
+        (shape / "model.fp16.ckpt").unlink()
+        self.assertEqual(library.choices(), [("Configured default", "")])
+        with self.assertRaisesRegex(BackendError, "model.fp16.ckpt"):
+            backend._model_folder(selected)
+
+    def test_optional_library_appears_next_to_backend(self):
+        root = self.root / "checkpoints"
+        root.mkdir()
+        window = MainWindow(self.controller, "test", library=ModelLibrary(root))
+        config = window.build().get_config_file()
+        choices = [item["props"] for item in config["components"] if item["type"] == "dropdown"]
+        self.assertTrue(any(props["label"] == "Shape model" and props["value"] == "" for props in choices))
 
     def test_automatic_materials_keep_the_original_and_reconstructed_downloads(self):
         worker = HunyuanWorker(HunyuanConfig(self.root / "unused.py", Path("/usr/bin/python3"),

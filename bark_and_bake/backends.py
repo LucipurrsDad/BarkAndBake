@@ -19,6 +19,7 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from PIL import Image
 
+from bark_and_bake.model_library import ModelLibrary
 from bark_and_bake.models import (
     BackendError, Cancelled, Capabilities, ExportRequest, FinishingRequest, GenerationRequest,
     MaterialRequest, Operation, Request, Result,
@@ -58,6 +59,8 @@ class HunyuanConfig:
     multi_view: bool = False
     text_reference: bool = False
     texturing: bool = True
+    model_path: str = "tencent/Hunyuan3D-2.1"
+    subfolder: str = "hunyuan3d-dit-v2-1"
 
 
 def read_record(path: Path, limit: int) -> dict | list:
@@ -73,10 +76,12 @@ class HunyuanWorker:
 
     name = "Hunyuan 3D 2.1 · ROCm"
 
-    def __init__(self, config: HunyuanConfig, storage: AssetStorage, queue_root: Path):
+    def __init__(self, config: HunyuanConfig, storage: AssetStorage, queue_root: Path,
+                 library: ModelLibrary | None = None):
         self.config = config
         self.storage = storage
         self.queue_root = queue_root
+        self.library = library
         self.queue_root.mkdir(mode=0o700, exist_ok=True)
         self._abandoned: tuple[Path, ...] = ()
         operations = {Operation.SHAPE, Operation.EXPORT, Operation.FINISHING, Operation.MATERIALS}
@@ -227,13 +232,26 @@ class HunyuanWorker:
             return f"Previous request recovery pending: {error}"
         return None
 
-    def _command(self, operation: Operation, request: Path) -> tuple[list[str], dict[str, str]]:
+    def _model_folder(self, request: Request) -> Path | None:
+        if not isinstance(request, GenerationRequest) or not request.local_model:
+            return None
+        if self.library is None or self.config.multi_view:
+            raise BackendError("Local shape checkpoints require a configured single-view Hunyuan model library.")
+        try:
+            return self.library.checkpoint(request.local_model)
+        except (OSError, ValueError) as error:
+            raise BackendError(f"Local checkpoint could not be selected: {error}") from error
+
+    def _command(self, operation: Operation, request: Path,
+                 folder: Path | None = None) -> tuple[list[str], dict[str, str]]:
         config = self.config
+        model_path, subfolder = (str(folder.parent), folder.name) if folder else (config.model_path, config.subfolder)
         command = [
             sys.executable, "-u", "-m", "scripts.watchdog", "--wait", "--reason", f"Bark & Bake · {operation.value}",
             "--frontend-scope", os.environ["BARK_WORKER_SCOPE"], "--lifecycle", str(request.parent / "lifecycle.json"),
             "--", "nice", "-n", "5", "/usr/bin/env", "-C", str(config.entrypoint.parent),
             str(config.python), "-u", str(config.entrypoint), "--cache-path", str(self.storage.root),
+            "--model_path", model_path, "--subfolder", subfolder,
             *config.flags, "--worker-request", str(request),
         ]
         env = dict(os.environ)
@@ -258,6 +276,7 @@ class HunyuanWorker:
         self.capabilities.require(request)
         operation = request.operation
         self._check_installation(operation)
+        model = self._model_folder(request)
         if warning := self.recover(startup=False):
             raise BackendError(warning)
         values = self._values(request)
@@ -269,7 +288,7 @@ class HunyuanWorker:
             request_path = self._prepare(operation, values, folder)
             if cancelled.is_set():
                 raise Cancelled("Cancelled before launching a worker.")
-            command, env = self._command(operation, request_path)
+            command, env = self._command(operation, request_path, model)
             log_path = folder / "worker.log"
             with log_path.open("wb") as log:
                 child = subprocess.Popen(command, cwd=Path(__file__).resolve().parents[1],

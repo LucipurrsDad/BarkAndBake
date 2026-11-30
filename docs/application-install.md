@@ -22,6 +22,8 @@ To evaluate with a separately installed working Bark & Bake-compatible Hunyuan R
 
 Use absolute paths and keep state and saves in separate directories. Use a new evaluation save directory for testing. The optional `--hf-modules-cache` can point to the already installed model module cache; the backend can use its normal per-user Hugging Face model caches. No download or inference runs merely to start the UI. Model and backend licensing is separate. The [backend interface](backend-interface.md) documents why a plain upstream checkout is not sufficient.
 
+To enable the **Shape model** picker for trusted local Hunyuan-compatible checkpoints, add `--model-library "$MODEL_LIBRARY"`. See the [library layout and model evaluation plan](model-lab.md).
+
 1. Upload a reference or click **Prepare alpha / green key** on a keyed still. The latter sets **Remove background** off for the resulting reviewed alpha.
 2. Generate a shape, or generate and paint with the production profile. Use **Geometry** and **Appearance** to inspect it, and **Statistics** for backend timing and outputs.
 3. Material reconstruction and contour/ray evidence controls are **Experimental**. Blender inspection and exact duplicate cleanup are **Beta**. They are opt-in. The Unreal pack is supplied by material reconstruction.
