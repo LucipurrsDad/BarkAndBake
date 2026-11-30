@@ -1,0 +1,43 @@
+name: Landmark correction A-B
+on:
+  push:
+    paths: ['.github/workflows/landmark-ab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  controls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Run synthetic correction controls
+        run: |
+          python - <<'PY'
+          import math, random, statistics
+          rng=random.Random(1234)
+          # Known correspondences, fixed camera, smooth local displacement.
+          # Independent evaluation points are never used to fit correction.
+          def field(x,y):
+              return .12*math.exp(-((x-.6)**2+(y-.4)**2)/.08)
+          anchors=[(i/8,j/8) for i in range(9) for j in range(9)]
+          held=[((i+.5)/8,(j+.5)/8) for i in range(8) for j in range(8)]
+          def predict(x,y,obs):
+              weights=[math.exp(-((x-a)**2+(y-b)**2)/.025) for a,b,d in obs]
+              return max(-.15,min(.15,sum(w*p[2] for w,p in zip(weights,obs))/(sum(weights)+.15)))
+          def rmse(a): return math.sqrt(statistics.mean(v*v for v in a))
+          for case in ['clean','local','noisy','false_match','unobservable_depth']:
+              truth=field if case in ['local','noisy'] else lambda x,y:0
+              obs=[(x,y,truth(x,y)+(rng.gauss(0,.004) if case=='noisy' else 0)) for x,y in anchors]
+              if case=='false_match': obs[40]=(*obs[40][:2],.14)
+              # Reject isolated contradictory matches before fitting.
+              filtered=[]
+              for x,y,d in obs:
+                  neighbors=[v for a,b,v in obs if 0<math.hypot(x-a,y-b)<.19]
+                  if abs(d-statistics.median(neighbors))<=.045: filtered.append((x,y,d))
+              base=rmse([truth(x,y) for x,y in held])
+              corrected=rmse([truth(x,y)-predict(x,y,filtered) for x,y in held])
+              print(case, 'baseline',round(base,6),'corrected',round(corrected,6),'rejected',len(obs)-len(filtered))
+              if case in ['local','noisy']: assert corrected<base*.6
+              else: assert corrected<1e-10
+          print('Scope: oracle 2D correspondences only; no automatic detector, depth recovery or mesh integration validated.')
+          PY
