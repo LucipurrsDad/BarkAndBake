@@ -16,6 +16,9 @@
 - Checked the standalone source inventory and tested a clean Python
   environment without Torch. Kept private run evidence, model files, and
   the separately installed backend outside the publication tree.
+- Published the standalone preview to `main`. Added the measured strict,
+  recovered, and pre-inpaint unresolved UV coverage to the README and
+  documented the separate recovery contributions in the validation report.
 
 ## Next
 

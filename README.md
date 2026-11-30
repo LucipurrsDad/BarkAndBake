@@ -8,6 +8,8 @@ This repository includes a modular, independently authored Gradio frontend that 
 
 On the tested ROCm setup, **all 3 paired end-to-end production runs (6 total)** matched exactly on prepared RGB/alpha, initial shape and paint latent hashes, raw and painted geometry, UVs, decoded material maps/masks, and resolved texture coverage. **All 12 matched Blender comparison views were pixel-identical.** This validates frontend equivalence for the three tested configurations, **not** every optional experimental capability or every input.
 
+### Try the preview
+
 ```sh
 python3.11 -m venv .venv
 .venv/bin/python -m pip install -r requirements-app.txt
@@ -18,19 +20,19 @@ Open <http://127.0.0.1:7862>. Without a compatible backend, reference preparatio
 
 ### Verified A/B texture coverage (November 30, 2026)
 
-The percentages below are from the **same three reference images run through each frontend**, with identical outcomes for both. Coverage is broken down by non-overlapping acquisition/recovery stages; it is **not** a general performance guarantee.
+Both frontends produced the same coverage over occupied UV texels. **After recovery** includes strict projection plus the two non-overlapping recovery passes. Any later inpainting is excluded from measured coverage.
 
-| Reference | Strict projection | Same-face recovery | Targeted-view recovery | Unresolved | Verified textured mesh |
+| Reference | Strict projection | Same-face added | Targeted-view added | After recovery | Unresolved before inpainting |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Girl with a Pearl Earring | 93.64% | 1.50% | 4.33% | **0.53%** | 160,000 triangles |
-| Crested bird | 50.38% | 6.24% | 11.58% | **31.81%** | 160,000 triangles |
-| Backlit portrait | 75.94% | 8.07% | 9.64% | **6.35%** | 160,000 triangles |
+| Girl with a Pearl Earring | 93.64% | 1.50 pp | 4.33 pp | 99.47% | 0.53% |
+| Crested bird | 50.38% | 6.24 pp | 11.58 pp | 68.19% | 31.81% |
+| Backlit portrait | 75.94% | 8.07 pp | 9.64 pp | 93.65% | 6.35% |
 
-All three paired exports contained lossless **4096×4096** textures and reimported in Blender. The bird's substantial unresolved region is a **shared backend limitation**, not a difference introduced by the new UI; percentages may differ by 0.01 point from rounding. Do not treat earlier approximately 99% results on other assets as a universal coverage claim.
+All six exports contained lossless **4096 × 4096** textures and reimported in Blender with **160,000 textured triangles** each. The bird's larger unresolved region appeared in both frontends. These percentages are asset-specific; see the [coverage breakdown](docs/application-validation.md#4k-uv-coverage-both-frontends) for the rounding convention.
 
 **Frontend overhead and checks:** Idle RSS was **158 MiB** for the independent frontend versus **1,147 MiB** for the patched frontend (about **86% less**). The independent frontend passed **13 CPU tests** locally and in GitHub Actions without Torch. Cancellation, forced worker termination, resource admission, recovery, export, and ten-view ROCm CLIPSeg projection regression were exercised. The measured engine time varied by −0.4% to +2.2% across matched pairs; no inference-speed improvement is claimed. The production launcher was not changed. Refer to the [validation report](docs/application-validation.md) for exact conditions and caveats.
 
-**Validation scope:** Automatic material reconstruction and Blender finishing have separate targeted checks, but they were disabled in the three main A/B generations. Landmark/ray-driven geometry deformation remains experimental and has **not** demonstrated successful correction of real generated meshes.
+**Validation scope:** Standalone material reconstruction and Blender finishing passed separate end-to-end checks. The automatic reconstruction flag and output mapping were tested separately on CPU; the six A/B generations had optional reconstruction disabled. Landmark/ray-driven geometry deformation remains experimental and has **not** demonstrated successful correction of real generated meshes.
 
 ## How to use the tool
 
@@ -63,7 +65,7 @@ Generate an even saturated sRGB #00FF00 background (RGB 0,255,0), without gradie
 
 Matte IoU against saved mattes: ShrinkGem 99.87%, Assman 2.0 99.45%, Armored Chihuahua 99.25%, ChiKaren 99.16%. These are matte agreement scores, not 3D accuracy. Two matched-seed Chihuahua tests preserved four legs with complete framing; clipped inputs produced volumetric busts, so clipping alone does not explain the original flat failure. No universal best camera, padding override or contrast transform has been established. Inspect raw clay from multiple angles before painting. Single-view hidden geometry remains ambiguous.
 
-Local landmark correction reduced known damaged-mesh held-out 3D RMSE by 54.6%, but did not improve independent landmarks on real saved meshes. Sparse ray filtering improved AO buffers without outperforming dense rays on geometry. Both remain experimental. The material projection out-of-bounds defect was reproduced independently of GIF input and fixed locally, with all ten ROCm CLIPSeg views passing. These local changes are not represented as shipped in the older release.
+Local landmark correction reduced known damaged-mesh held-out 3D RMSE by 54.6%, but did not improve independent landmarks on real saved meshes. Sparse ray filtering improved AO buffers without outperforming dense rays on geometry. Both remain experimental. The separate worker used in the A/B has the diagonal material projection fix; all ten ROCm CLIPSeg views passed on retest. The historical `v0.001` release predates the independent preview.
 
 ## Research and source
 

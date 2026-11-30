@@ -36,13 +36,25 @@ The shared lease verifies resource reclamation between heavyweight requests. Cei
 
 ## Results and acceptance
 
+### 4K UV coverage (both frontends)
+
+Albedo and PBR coverage matched exactly across each pair. Percentages are relative to occupied UV texels in the 4096 × 4096 atlas; same-face and targeted contributions are additive percentage points beyond strict projection. Unresolved is measured before fallback inpainting.
+
+| Fixture | Strict | Same-face added | Targeted added | After recovery | Unresolved |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Girl with a Pearl Earring | 93.64% | 1.50 pp | 4.33 pp | 99.47% | 0.53% |
+| Crested bird | 50.38% | 6.24 pp | 11.58 pp | 68.19% | 31.81% |
+| Backlit portrait | 75.94% | 8.07 pp | 9.64 pp | 93.65% | 6.35% |
+
+Totals are rounded from the original counts, so the displayed components may differ from the displayed total by 0.01 percentage points.
+
 ### Arm A — patched frontend
 
-| Fixture | Raw vertices / triangles | Textured triangles on Blender reimport | Strict / same-face / targeted / unresolved | Engine / API time (s) |
-| --- | ---: | ---: | --- | ---: |
-| Girl with a Pearl Earring | 246,267 / 492,538 | 160,000 | 93.64% / 1.50% / 4.33% / 0.53% | 848.0 / 1,023.7 |
-| Crested bird | 287,400 / 576,296 | 160,000 | 50.38% / 6.24% / 11.58% / 31.81% | 970.0 / 977.5 |
-| Backlit portrait | 276,492 / 554,356 | 160,000 | 75.94% / 8.07% / 9.64% / 6.35% | 950.8 / 958.3 |
+| Fixture | Raw vertices / triangles | Textured triangles on Blender reimport | Engine / API time (s) |
+| --- | ---: | ---: | ---: |
+| Girl with a Pearl Earring | 246,267 / 492,538 | 160,000 | 848.0 / 1,023.7 |
+| Crested bird | 287,400 / 576,296 | 160,000 | 970.0 / 977.5 |
+| Backlit portrait | 276,492 / 554,356 | 160,000 | 950.8 / 958.3 |
 
 Each baseline report recorded a 4096×4096 atlas and the actual prepared RGB, alpha, shape latent, and three or four paint batches. Blender reimport did not require an exact-duplicate retry. The higher API time for the painting includes waiting for the preceding lease owner. Across these three runs, the measured peaks ranged from **31,398–32,340 MiB system RAM**, **21,793–27,484 MiB worker-cgroup RAM**, and **11,482–12,654 MiB graphics-inclusive VRAM**. Swap traffic varied by run: **19/554**, **30/77**, and **2/3 MiB** in/out respectively.
 
