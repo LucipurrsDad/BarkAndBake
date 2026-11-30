@@ -1,0 +1,53 @@
+name: Research inspection
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify archive
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/source.tar.gz" https://github.com/LucipurrsDad/BarkAndBake/releases/download/v0.001/Bark.Bake.tar.gz
+          echo "9cb8cb404fd845ebecf598c48a05e368fb9552bbd973ff62ffdb589b1b8ffc5b  $RUNNER_TEMP/source.tar.gz" | sha256sum -c -
+      - name: Static source inventory
+        run: |
+          python - <<'PY'
+          import tarfile, os, pathlib, collections, ast
+          with tarfile.open(os.path.join(os.environ['RUNNER_TEMP'],'source.tar.gz')) as t:
+              ms=t.getmembers()
+              assert all(not pathlib.PurePosixPath(m.name).is_absolute() and '..' not in pathlib.PurePosixPath(m.name).parts and (m.isfile() or m.isdir()) for m in ms)
+              print('Suffix counts:',collections.Counter(pathlib.PurePosixPath(m.name).suffix for m in ms if m.isfile()).most_common(25))
+              for m in ms:
+                  p=pathlib.PurePosixPath(m.name)
+                  if not m.isfile(): continue
+                  if 'license' in p.name.lower() or (p.suffix=='.md' and 'docs' in p.parts):
+                      print('Document:',m.name,m.size)
+                  if p.suffix=='.py' and m.size<500000 and any(k in p.name.lower() for k in ('preprocess','image_processor','rembg','render','camera','landmark','conditioning')):
+                      try:
+                          a=ast.parse(t.extractfile(m).read())
+                          print('Static symbols:',m.name,[n.name for n in ast.walk(a) if isinstance(n,(ast.FunctionDef,ast.ClassDef))][:50])
+                      except (SyntaxError,UnicodeError): print('Parse failed:',m.name)
+          PY
+      - name: Synthetic landmark A/B control
+        run: |
+          python - <<'PY'
+          import math, statistics
+          ref=[(0,0),(1,0),(0,1),(1,1),(.5,.5),(.5,1.5)]
+          for label,delta in [('unchanged',0),('local defect',.2)]:
+              pred=[(2*x+3,2*y-4) for x,y in ref]
+              pred[-1]=(pred[-1][0]+2*delta,pred[-1][1])
+              # Fit similarity using only the first four known anchors.
+              a=ref[:4]; b=pred[:4]
+              ax,ay=map(statistics.mean,zip(*a)); bx,by=map(statistics.mean,zip(*b))
+              den=sum((x-ax)**2+(y-ay)**2 for x,y in a)
+              u=sum((x-ax)*(X-bx)+(y-ay)*(Y-by) for (x,y),(X,Y) in zip(a,b))/den
+              v=sum((x-ax)*(Y-by)-(y-ay)*(X-bx) for (x,y),(X,Y) in zip(a,b))/den
+              errors=[math.hypot(X-(bx+u*(x-ax)-v*(y-ay)),Y-(by+v*(x-ax)+u*(y-ay)))/math.hypot(u,v) for (x,y),(X,Y) in zip(ref,pred)]
+              print(label,'mean',statistics.mean(errors),'held-out max',max(errors[4:]))
+              assert (max(errors[4:])>.1)==bool(delta)
+          PY
