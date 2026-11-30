@@ -25,6 +25,8 @@
   separate CPU-only frontend. Ran all 15 CPU tests without starting inference.
 - Reviewed open-weight candidates for the 16 GB AMD workflow, distinguishing
   installed controls, checkpoint compatibility, and unreleased native adapters.
+- Checked stage-by-stage memory handling in the installed Hunyuan worker and
+  pinned native CLI; recorded the active-stage limit in the model lab plan.
 
 ## Next
 

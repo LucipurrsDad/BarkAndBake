@@ -44,6 +44,14 @@ The model change uses the existing disposable worker and the same RAM limits, de
 
 Do not copy Pixal3D/TRELLIS GGUFs into the Hunyuan library. An alternate architecture needs its own installed runtime and a guarded adapter that exposes capabilities and outputs. For the native route, verify explicit ROCm/Vulkan device selection, disable hidden CPU fallback, measure PCI VRAM and cgroup RAM under load, and verify reclamation before offering a browser control. Converted core GGUFs, shared vision encoders, and auxiliary checkpoints can carry different terms; keep them separate from the GPL frontend.
 
+## What already moves between RAM and VRAM?
+
+- **Installed Hunyuan:** automatic. The worker stages the shape and paint components, holds idle paint weights in system RAM, and returns the diffusion and RealESRGAN weights to RAM between GPU stages. The picker uses that same policy.
+- **Native Pixal3D and TRELLIS.2 (`trellis.cpp`):** weights load and release by stage. [The pinned CLI source](https://github.com/pwilkin/trellis.cpp/blob/v0.8.1/src/trellis_cli.cpp) does this for the encoder, flows, and decoders. The active flow's weights and GPU intermediates still have to fit. The [native Pixal3D notes](https://github.com/pwilkin/trellis.cpp/blob/v0.8.1/docs/pixal3d/README.md#naf) identify the 1024 texture stage as the memory peak and document a smaller `--max-tokens` profile for 16 GB devices. Qualify that separately because it can change detail.
+- **Official Python runtimes:** [Pixal3D](https://github.com/TencentARC/Pixal3D#inference) has an explicit `--low_vram` setting and lowers its default resolution from 1536 to 1024 when enabled. [TRELLIS.2's Python pipeline](https://github.com/microsoft/TRELLIS.2/blob/main/trellis2/pipelines/trellis2_image_to_3d.py) stages modules by default, but the official NVIDIA memory requirement still applies to that supported runtime.
+
+Ollama's split of a model across GPU and CPU is runtime-specific. The frontend cannot apply it to unrelated engines. For a native trial, keep the built-in staging, check the worst stage against desktop-inclusive VRAM and the host reserve, and label any smaller-token or lower-resolution run explicitly. Treat a stage that cannot fit as a failed profile rather than silently switching the pipeline to CPU.
+
 ## Smallest useful comparison
 
 1. Reuse the same reviewed alpha and settings. First confirm that **Configured default** and the same installed 2.1 checkpoint opened through the picker both reach shape generation. Use a fixed seed and separate test saves.
