@@ -1,19 +1,52 @@
 # Local model library and evaluation plan
 
-**Prepared as a separate draft.** The installed Bark & Bake Preview and any running jobs are independent of the model lab. The model picker has passed CPU checks; no alternative checkpoint has qualified for production. The comparison target is single-still or straight-alpha input, editable lossless 4K PBR, sensible geometry, validated GLB/Blender/Unreal handoffs, and guarded operation on a Radeon RX 9070 XT (16 GB) with 64 GB system RAM.
+**Separate experimental app.** The Model Lab adds Hunyuan3D-2mini, Pixal3D, and TRELLIS.2 to the **Backend** menu alongside the configured Hunyuan3D 2.1 worker. None of the new options is a production replacement yet. The comparison target is single-still or straight-alpha input, editable lossless PBR, sensible geometry, validated GLB/Blender/Unreal handoffs, and guarded operation on a Radeon RX 9070 XT (16 GB) with 64 GB system RAM.
 
-## Add your own compatible shape model
+## Put your weights in `models/`
 
-The frontend and engine are separate. The current **Hunyuan** adapter understands a [specific worker protocol](backend-interface.md). Its **Shape model** picker changes the shape checkpoint for the selected request; painting still uses the configured Hunyuan 2.1 PBR worker. Choosing a checkpoint won't load weights or affect another page's selection or a job already submitted.
-
-Start the draft with `--model-library PATH` and a configured single-view Hunyuan worker. See [the connection options](application-install.md). Use a dedicated library outside the save and state directories. To test alongside another frontend, use a different port and separate save/state directories. For example, add these arguments to the draft's normal backend launch:
+The repo provides the frontend and setup scripts. Obtain all weights and runtimes separately. Initialize the local layout:
 
 ```sh
---model-library "$MODEL_LIBRARY" --port 7872 \
---save-dir "$MODEL_LAB_SAVES" --state-dir "$MODEL_LAB_STATE"
+python3 -m scripts.setup_model_library --init
 ```
 
-Put a trusted, compatible checkpoint directory into that library and click **Refresh models**:
+Use another path as the last argument to keep weights outside the checkout. The script creates directories only; `--verify` checks the [pinned file inventory](../scripts/model_files.json) with SHA-256. Without flags the checker only compares file sizes.
+
+```text
+models/
+├── hunyuan3d-2mini/
+│   └── hunyuan3d-dit-v2-mini/
+│       ├── config.yaml
+│       └── model.fp16.ckpt
+└── native/
+    ├── dinov3.gguf, ss_dec.gguf, shape_dec.gguf, tex_dec.gguf
+    ├── ss_flow.gguf, shape_flow_512.gguf, tex_flow_512.gguf
+    ├── shape_flow_1024.gguf, tex_flow_1024.gguf
+    ├── pixal3d_naf.gguf, pixal3d_ss_flow.gguf
+    ├── pixal3d_shape_flow_512.gguf, pixal3d_shape_flow_1024.gguf
+    └── pixal3d_tex_flow_1024.gguf
+```
+
+1. **Mini:** obtain the pinned [standard single-view Hunyuan3D-2mini checkpoint pair](https://huggingface.co/tencent/Hunyuan3D-2mini/tree/f90a0f7df7d5e6f71109cf333f6a95a0ae3194a6/hunyuan3d-dit-v2-mini).
+2. **Shared + TRELLIS:** obtain the listed files from the pinned [`trellis2-gguf` Q8 set](https://huggingface.co/ilintar/trellis2-gguf/tree/a57397bd3d351599d9729fc144b3f87c3f87d65b/q8). Keep one copy of the shared encoder/decoders. The 1024 TRELLIS files are kept for later tests; the initial menu profile uses 512.
+3. **Pixal:** obtain the four flow files and `pixal3d_naf.gguf` from the [pinned Pixal3D SV Q8 set](https://huggingface.co/raven38/pixal3d-sv-q8_0-v1/tree/46d399ac986f45a0d7f5b1ca5058614d8729a131). Remove the `_sv` suffix from the flow filenames for the pinned CLI. GGUF conversions, the shared vision encoder and the auxiliary checkpoints can have different terms; keep their notices with the weights.
+
+Use a separately built [ROCm `trellis-cli` v0.8.1](https://github.com/pwilkin/trellis.cpp/tree/v0.8.1) for the native choices. Use the pinned ROCm build, not a resident server or an unmodified CUDA package. From the Model Lab checkout:
+
+```sh
+BARK_MODELS="$MODEL_LIBRARY" BARK_FRONTEND_PYTHON="$FRONTEND_PYTHON" \
+  bash scripts/launch_model_lab.sh \
+    --backend-root "$BACKEND_SOURCE" \
+    --backend-python "$BACKEND_RUNTIME/bin/python" \
+    --real-esrgan "$REALESRGAN_CHECKPOINT" \
+    --native-cli "$TRELLIS_CLI"
+```
+
+Omit `BARK_MODELS` to use the checkout's `models/` folder. The script uses port **7872** and separate saves and state. [Backend setup](application-install.md) explains the worker and optional `--hf-modules-cache`. Choose a backend before generating. Choices are per request; changing the menu doesn't load a model or change a job already submitted.
+
+## Add another compatible Hunyuan checkpoint
+
+Place its real `config.yaml` and `model.fp16.ckpt` files in a single folder at either depth:
 
 ```text
 models/
@@ -26,7 +59,7 @@ models/
         └── model.fp16.ckpt
 ```
 
-Choose the relative folder under **Shape model**. **Configured default** keeps the launched backend's normal model path and subfolder. The app checks for both files and rechecks availability before starting a job; compatibility is verified by the worker on load. The picker doesn't download models, load arbitrary uploads, follow checkpoint aliases or symlinks, or turn other architectures into Hunyuan checkpoints. Use checkpoint/config pairs from sources you trust. This particular worker expects FP16 `.ckpt` plus `config.yaml`, rather than a standalone `.safetensors` or `.gguf`. The worker interprets `mv` anywhere in the model root as multi-view, so use library/model root names without that substring.
+Click **Refresh models** and choose the folder under **Backend**. The main Hunyuan entry uses the worker's configured default path. The local Hunyuan route switches shape weights only; it uses the same Hunyuan 2.1 PBR paint worker. The app checks both files locally before each job; architecture compatibility is verified by the worker on load. Use checkpoint/config pairs from sources you trust. Symlink aliases and arbitrary uploads are excluded. The worker interprets `mv` anywhere in the model root as multi-view, so use library/model root names without that substring.
 
 The model change uses the existing disposable worker and the same RAM limits, desktop GPU budget, shared lease, and cleanup checks. Even with a separate port, keep heavyweight tests sequential. The worker records the resolved shape checkpoint path and the configured paint model in the generation report.
 
@@ -36,13 +69,13 @@ The model change uses the existing disposable worker and the same RAM limits, de
 | --- | --- | --- | --- |
 | Production control | [Hunyuan3D 2.1 / Paint PBR 2.1](https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1) | Keep the current result quality, recovery masks, 4K maps and Unreal handoff as the baseline. | Six matched runs on the RX 9070 XT peaked at **11,482–12,654 MiB graphics-inclusive VRAM** with the patched worker. Upstream's quoted texture-generation demand is **21 GB**, so use the installed patched worker. Already installed. |
 | First in-app experiment | [Hunyuan3D-2mini, standard single-view](https://huggingface.co/tencent/Hunyuan3D-2mini/tree/main/hunyuan3d-dit-v2-mini) | Test a smaller shape checkpoint while holding the familiar paint stage fixed. Good candidate for quick shape iteration on characters and props. | Its published FP16 checkpoint is **3.82 GB on disk** versus **7.37 GB** for the stock 2.1 shape file. That's download size, not peak VRAM or proof of better throughput. Installed worker compatibility and mesh quality still require a shape-only smoke test. Start with standard Mini, not Fast, Turbo, or multi-view. |
-| First alternative engine | [Pixal3D](https://github.com/TencentARC/Pixal3D) via [trellis.cpp](https://github.com/pwilkin/trellis.cpp/tree/v0.8.1) | Pixel-aligned conditioning is worth testing for lettering, surface detail, trim and other visible details that drift in single-view generation. | Local native ROCm/Vulkan binaries and Q8 files already exist. Camera, PNG exporter and shared encoder smoke tests passed. Full generation, peak RAM/VRAM, and 4K production parity are unverified. Start with a pre-matted image and the native **1024 geometry / 1024 texture** candidate; use the port's own camera defaults. Requires a separate guarded adapter. |
-| Second alternative engine | [TRELLIS.2 4B](https://github.com/microsoft/TRELLIS.2) via [trellis.cpp](https://github.com/pwilkin/trellis.cpp/tree/v0.8.1) | A different geometry and PBR representation to compare on thin pieces, complex topology and occlusions. | The official Python implementation calls for **24 GB NVIDIA VRAM**, so it is not the first choice on this AMD desktop. Local native Q8 weights and binaries exist; the shared encoder is verified, not full generation. Start at **512** as a separate fit test, then try the 1024 profile if it fits. Requires a separate guarded adapter. |
+| First alternative engine | [Pixal3D](https://github.com/TencentARC/Pixal3D) via [trellis.cpp](https://github.com/pwilkin/trellis.cpp/tree/v0.8.1) | Pixel-aligned conditioning is worth testing for lettering, surface detail, trim and other visible details that drift in single-view generation. | Camera, PNG exporter and shared encoder smoke tests passed on the native build. The menu uses requested **1024 geometry / 1024 PBR field**, a **2048** lossless atlas, 12 steps, a 12,288 token cap, and the pinned port's default FOV. Full inference and peak resource use are still unverified. |
+| Second alternative engine | [TRELLIS.2 4B](https://github.com/microsoft/TRELLIS.2) via [trellis.cpp](https://github.com/pwilkin/trellis.cpp/tree/v0.8.1) | A different geometry and PBR representation to compare on thin pieces, complex topology and occlusions. | The official Python implementation calls for **24 GB NVIDIA VRAM**. The native menu's first-fit profile uses **512 geometry / 512 PBR field**, a **1024** lossless atlas, 12 steps and a 12,288 token cap. Full native inference is still unverified. |
 | Optional rough draft | [Stable Fast 3D](https://github.com/Stability-AI/stable-fast-3d) | Useful as a fast placeholder/proportions baseline if quality iteration is the bottleneck. | Upstream quotes about **6 GB VRAM** for one image and documents CUDA, CPU and experimental MPS. AMD GPU compatibility is unverified. It provides UV textures and material estimates and is not a substitute for the checked 4K PBR workflow. Separate runtime, adapter and license review. |
 
 [UltraShape 1.0](https://github.com/PKU-YuanGroup/UltraShape-1.0) is worth revisiting for geometry refinement if a deliberately selected coarse mesh needs another pass; it isn't a replacement for texture painting, and its CUDA-oriented setup and ROCm fit are unqualified.
 
-Do not copy Pixal3D/TRELLIS GGUFs into the Hunyuan library. An alternate architecture needs its own installed runtime and a guarded adapter that exposes capabilities and outputs. For the native route, verify explicit ROCm/Vulkan device selection, disable hidden CPU fallback, measure PCI VRAM and cgroup RAM under load, and verify reclamation before offering a browser control. Converted core GGUFs, shared vision encoders, and auxiliary checkpoints can carry different terms; keep them separate from the GPL frontend.
+The native adapter requires a reviewed transparent reference and one measurable AMD GPU. It runs one ROCm CLI worker at a time under the same heavyweight lease as Hunyuan, with graph CPU fallback disabled. Before launch it checks the cgroup RAM ceiling and graphics-inclusive PCI VRAM; it samples VRAM during inference and stops on desktop-reserve breach. VRAM monitoring is sampled, not a hard allocator limit. The admission thresholds are conservative starting points, not measured capacity guarantees. It returns a shape GLB or textured GLB with checked embedded PNGs. Hunyuan's targeted recovery, Unreal bundle, and raw geometry for a textured native job are not part of that output. Hunyuan is still available for standalone post-processing; the material route can take an uploaded GLB, and the beta saved-asset route still requires the Hunyuan source OBJ and reference.
 
 ## What already moves between RAM and VRAM?
 

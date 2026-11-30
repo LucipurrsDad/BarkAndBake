@@ -3,31 +3,25 @@
 """Backend contract and out-of-process adapter for a separately installed engine."""
 
 from dataclasses import dataclass
-import json
 import os
 from pathlib import Path
-import shutil
-import signal
-import subprocess
-import sys
 from tempfile import TemporaryDirectory
 from threading import Event
-from time import monotonic
 from typing import Callable, Protocol
-from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from PIL import Image
 
+from bark_and_bake.guarded_job import GuardedJobs, supervised
 from bark_and_bake.model_library import ModelLibrary
 from bark_and_bake.models import (
-    BackendError, Cancelled, Capabilities, ExportRequest, FinishingRequest, GenerationRequest,
+    BackendError, Capabilities, ExportRequest, FinishingRequest, GenerationRequest,
     MaterialRequest, Operation, Request, Result,
 )
 from bark_and_bake.reference import UPLOAD_LIMIT, check_image
 from bark_and_bake.storage import AssetStorage
-from hy3dpaint.host_memory import ResourceLimit, current_cgroup
-from hy3dpaint.residency import reservation, status, write_json
+from hy3dpaint.host_memory import current_cgroup
+from hy3dpaint.residency import write_json
 
 
 Progress = Callable[[float, str], None]
@@ -48,6 +42,24 @@ class DisconnectedBackend:
         raise BackendError("Configure a backend on the command line before starting a job.")
 
 
+class BackendRouter:
+    """Keep Hunyuan post-processing while selecting a generator per request."""
+
+    def __init__(self, primary: Backend, alternatives: dict[str, Backend]):
+        self.primary = primary
+        self.alternatives = alternatives
+        self.name = primary.name
+        self.capabilities = primary.capabilities
+
+    def run(self, request: Request, cancelled: Event, progress: Progress) -> Result:
+        if isinstance(request, GenerationRequest) and request.backend:
+            backend = self.alternatives.get(request.backend)
+            if backend is None:
+                raise BackendError("That backend has not been configured.")
+            return backend.run(request, cancelled, progress)
+        return self.primary.run(request, cancelled, progress)
+
+
 @dataclass(frozen=True)
 class HunyuanConfig:
     entrypoint: Path
@@ -63,14 +75,6 @@ class HunyuanConfig:
     subfolder: str = "hunyuan3d-dit-v2-1"
 
 
-def read_record(path: Path, limit: int) -> dict | list:
-    with path.open("rb") as stream:
-        data = stream.read(limit + 1)
-    if len(data) > limit:
-        raise ValueError(f"Backend message exceeds its limit: {path.name}.")
-    return json.loads(data)
-
-
 class HunyuanWorker:
     """Bridge the deployed JSON worker protocol; imports no code from it."""
 
@@ -80,10 +84,9 @@ class HunyuanWorker:
                  library: ModelLibrary | None = None):
         self.config = config
         self.storage = storage
-        self.queue_root = queue_root
         self.library = library
-        self.queue_root.mkdir(mode=0o700, exist_ok=True)
-        self._abandoned: tuple[Path, ...] = ()
+        self.jobs = GuardedJobs(storage, queue_root)
+        self.queue_root = self.jobs.queue_root
         operations = {Operation.SHAPE, Operation.EXPORT, Operation.FINISHING, Operation.MATERIALS}
         if config.texturing:
             operations.add(Operation.TEXTURED)
@@ -201,37 +204,6 @@ class HunyuanWorker:
             staged.replace(destination)
         return self.storage.owned_file(destination)
 
-    def _discard(self, folder: Path) -> None:
-        record = folder / "outputs.json"
-        if not record.exists():
-            return
-        paths = read_record(record, 128 * 1024)
-        if not isinstance(paths, list):
-            raise ValueError("Invalid backend ownership manifest.")
-        for item in paths:
-            path = Path(item)
-            if not path.is_absolute() or not path.is_relative_to(self.storage.root) or path == self.storage.root:
-                raise ValueError("The backend reported a job output outside the save root.")
-            if path.is_dir() and path.resolve() == path:
-                shutil.rmtree(path)
-
-    def recover(self, *, startup: bool = True) -> str | None:
-        """Clean the tracked outputs of a previous app instance only under the shared lease."""
-        if startup:
-            self._abandoned = tuple(path for path in self.queue_root.iterdir() if path.is_dir() and not path.is_symlink())
-        if not self._abandoned:
-            return None
-        try:
-            with reservation("Bark & Bake frontend recovery"):
-                for path in self._abandoned:
-                    if path.is_dir():
-                        self._discard(path)
-                        shutil.rmtree(path)
-                self._abandoned = ()
-        except (OSError, ValueError, ResourceLimit) as error:
-            return f"Previous request recovery pending: {error}"
-        return None
-
     def _model_folder(self, request: Request) -> Path | None:
         if not isinstance(request, GenerationRequest) or not request.local_model:
             return None
@@ -246,10 +218,8 @@ class HunyuanWorker:
                  folder: Path | None = None) -> tuple[list[str], dict[str, str]]:
         config = self.config
         model_path, subfolder = (str(folder.parent), folder.name) if folder else (config.model_path, config.subfolder)
-        command = [
-            sys.executable, "-u", "-m", "scripts.watchdog", "--wait", "--reason", f"Bark & Bake · {operation.value}",
-            "--frontend-scope", os.environ["BARK_WORKER_SCOPE"], "--lifecycle", str(request.parent / "lifecycle.json"),
-            "--", "nice", "-n", "5", "/usr/bin/env", "-C", str(config.entrypoint.parent),
+        worker = [
+            "/usr/bin/env", "-C", str(config.entrypoint.parent),
             str(config.python), "-u", str(config.entrypoint), "--cache-path", str(self.storage.root),
             "--model_path", model_path, "--subfolder", subfolder,
             *config.flags, "--worker-request", str(request),
@@ -264,97 +234,22 @@ class HunyuanWorker:
             env["HUNYUAN_REALESRGAN_WEIGHTS"] = str(config.real_esrgan)
         if config.model_cache and "HF_MODULES_CACHE" not in env:
             env["HF_MODULES_CACHE"] = str(config.model_cache)
-        return command, env
-
-    @staticmethod
-    def _tail(path: Path, limit: int = 3000) -> str:
-        with path.open("rb") as stream:
-            stream.seek(max(0, path.stat().st_size - limit))
-            return stream.read(limit).decode(errors="replace").strip()
+        return supervised(f"Bark & Bake · {operation.value}", request.parent, worker), env
 
     def run(self, request: Request, cancelled: Event, progress: Progress) -> Result:
         self.capabilities.require(request)
         operation = request.operation
         self._check_installation(operation)
         model = self._model_folder(request)
-        if warning := self.recover(startup=False):
-            raise BackendError(warning)
         values = self._values(request)
-        folder = self.queue_root / uuid4().hex
-        folder.mkdir(mode=0o700)
-        launched = False
-        settled = True
-        try:
-            request_path = self._prepare(operation, values, folder)
-            if cancelled.is_set():
-                raise Cancelled("Cancelled before launching a worker.")
-            command, env = self._command(operation, request_path, model)
-            log_path = folder / "worker.log"
-            with log_path.open("wb") as log:
-                child = subprocess.Popen(command, cwd=Path(__file__).resolve().parents[1],
-                                         env=env, stdout=log, stderr=subprocess.STDOUT)
-            launched = True
-            settled = False
-            lifecycle, updates = folder / "lifecycle.json", folder / "progress.json"
-            previous = None
-            signalled_at = None
-            try:
-                while child.poll() is None:
-                    if cancelled.is_set() and lifecycle.exists() and signalled_at is None:
-                        child.send_signal(signal.SIGTERM)
-                        signalled_at = monotonic()
-                    if signalled_at is not None and monotonic() - signalled_at > 30:
-                        raise BackendError("The worker supervisor did not settle after cancellation.", settled=False)
-                    raw = read_record(updates, 8 * 1024) if updates.exists() else {
-                        "fraction": 0, "description": f"Waiting for worker admission · {status()}",
-                    }
-                    update = (min(1., max(0., float(raw["fraction"]))), str(raw["description"])[:850])
-                    if update != previous:
-                        progress(*update)
-                        previous = update
-                    try:
-                        child.wait(timeout=.3)
-                    except subprocess.TimeoutExpired:
-                        continue
-            finally:
-                if child.poll() is None:
-                    child.terminate()
-                    try:
-                        child.wait(timeout=30)
-                    except subprocess.TimeoutExpired:
-                        # Its systemd scope remains bound to the frontend;
-                        # leave the ledger for verified recovery.
-                        child.kill()
-                        child.wait()
-                if lifecycle.exists():
-                    state = read_record(lifecycle, 1024)
-                    settled = state.get("version") == 1 and state.get("settled") is True
-                else:
-                    # No launch is legal before a lifecycle receipt. A
-                    # supervisor killed before writing it can't have a worker.
-                    settled = True
-            if not settled:
-                raise BackendError("Backend resource reclamation was not verified.", settled=False)
-            if cancelled.is_set():
-                raise Cancelled("Cancelled. The worker has released its resources.")
-            response_file = folder / "response.json"
-            response = read_record(response_file, 2 * 1024**2) if response_file.exists() else {}
-            if child.returncode or "error" in response:
-                raise BackendError(response.get("error") or self._tail(log_path) or f"Worker exit {child.returncode}.")
-            if not isinstance(response.get("result"), list):
-                raise BackendError("The backend did not return a valid result.")
-            result = self._decode(operation, response["result"])
+
+        def prepare(folder):
+            return self._command(operation, self._prepare(operation, values, folder), model)
+
+        def finish(_folder, result):
+            result = self._decode(operation, result)
             if operation == Operation.SHAPE:
                 self.storage.name_geometry(result, request.name)
             return result
-        except BackendError:
-            raise
-        except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
-            raise BackendError(f"Backend request failed: {error}", settled=settled) from error
-        finally:
-            if not launched or settled:
-                try:
-                    self._discard(folder)
-                    shutil.rmtree(folder)
-                except (OSError, ValueError) as error:
-                    raise BackendError(f"Backend output cleanup could not be verified: {error}", settled=False) from error
+
+        return self.jobs.run(cancelled, progress, prepare, finish)

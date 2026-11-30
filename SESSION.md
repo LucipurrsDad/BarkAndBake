@@ -1,6 +1,6 @@
 # Public source status
 
-**Build stage:** Local model-library draft in a separate checkout. The installed standalone preview remains in use.
+**Build stage:** Separate Model Lab with Mini, Pixal3D and TRELLIS.2 prepared for testing. The installed standalone preview remains in use.
 
 ## Completed
 
@@ -27,12 +27,17 @@
   installed controls, checkpoint compatibility, and unreleased native adapters.
 - Checked stage-by-stage memory handling in the installed Hunyuan worker and
   pinned native CLI; recorded the active-stage limit in the model lab plan.
+- Staged the standard Mini and both native Q8 families in an external models
+  folder and verified all 16 pinned files. Added the backend menu, a separate
+  launcher, model setup and checksum scripts, and guarded native adapters.
+- Passed 19 CPU tests and confirmed the local launcher serves all four
+  backend choices without opening a GPU device or submitting a worker.
 
 ## Next
 
-- Check the library's existing stock checkpoint as a shape-only control, then
-  test the standard Hunyuan3D-2mini. Qualify native Pixal3D and TRELLIS.2
-  separately before modifying the installed preview.
+- Once the existing workload ends, test Mini as shape-only. Run the two native
+  first-fit profiles separately with a reviewed alpha reference; full ROCm
+  generation and peak resource use still need qualification.
 - Validate landmark or ray-driven correction on additional real assets with independent views before considering production integration.
 - Broaden frontend preview testing to more ROCm configurations. Any future
   integrated backend distribution needs a separate license and asset review.

@@ -1,0 +1,18 @@
+{
+  "hunyuan3d-2mini/hunyuan3d-dit-v2-mini/config.yaml": [1628, "cabcba7f6115752c8fe5b370e12bf714936f70377a8a80f151872f76c2d64609"],
+  "hunyuan3d-2mini/hunyuan3d-dit-v2-mini/model.fp16.ckpt": [3820332336, "81831b8d8098d9122d9160887771abeed63268f120989a5a9eca49a261988e0d"],
+  "native/dinov3.gguf": [323657920, "0dd4ffd4b46a248f5b7d49c35275d68461fbf73f57ddb4c1fa8afb4f7bb45a0d"],
+  "native/ss_dec.gguf": [147379392, "2790b5eecb261cc877d9bf175ce2bd6dd48cd65be8c042c5f5bc023dfca01cf7"],
+  "native/shape_dec.gguf": [881361568, "0de7c7a675022dd8696d526a9279e5a50b2a35c8a79452f434a72dc53d40f169"],
+  "native/tex_dec.gguf": [881344576, "88b4fced46455e02f316664d5c43584a311921dd9a1cdc1b7b7d981cca9214d4"],
+  "native/pixal3d_naf.gguf": [1334656, "c4f6cd80e94c8d120360ba50a3633322e6ecce0163966e3b7650b24f99c18569"],
+  "native/pixal3d_ss_flow.gguf": [1426559744, "75eeb538c5485e02f091d1fc8a55c8132035076a4e01b7e9607883deff3852c4"],
+  "native/pixal3d_shape_flow_512.gguf": [1476761760, "13f5df430ca49e6011827a3eeb208f047bdbad1fd4e52549809eaab63b83e19e"],
+  "native/pixal3d_shape_flow_1024.gguf": [1476761760, "7cb1ecb189719edbbb991d16271ad0f8ab8bf54154df7795830aadba27f0efae"],
+  "native/pixal3d_tex_flow_1024.gguf": [1476813984, "06ef23d3badafc6f8ffcecebbc2bd0297461852b6c125dc4448f80d78040ee17"],
+  "native/ss_flow.gguf": [1376059040, "ea6d8a42b20661a5c6a52e5ffbdc1df7aca9b212792193873b418c69f871422c"],
+  "native/shape_flow_512.gguf": [1376125952, "29b639f4ff22ded8f91b619376a835f64b9874b0ebcadb9ac6c305195bf5d1f9"],
+  "native/tex_flow_512.gguf": [1376178176, "389a2cbdda59d53b21e5989650d9d36b7ac603266eaef06712cd07a9fc377210"],
+  "native/shape_flow_1024.gguf": [1376125952, "997e9fc10ab95fda11c4cd1cbaf425101980ac36a2ef80e9c83e0b9c4bfc9680"],
+  "native/tex_flow_1024.gguf": [1376178176, "cb2cb3aee74ba09c018f918ed8c146bc7e4f96335b61fa0d1fc1ff1a7811e6da"]
+}

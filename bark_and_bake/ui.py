@@ -19,11 +19,12 @@ from hy3dpaint.residency import status
 
 class MainWindow:
     def __init__(self, controller: SessionController, preferences_key: str, *,
-                 dark: bool = True, library: ModelLibrary | None = None):
+                 dark: bool = True, library: ModelLibrary | None = None, native_choices=None):
         self.controller = controller
         self.cap = controller.backend.capabilities
         self.preferences_key = preferences_key
         self.library = library
+        self.native_choices = native_choices or {}
         self.theme = gr.themes.Soft(primary_hue="orange", secondary_hue="amber", neutral_hue="zinc",
                                     font=["system-ui", "sans-serif"])
         self.css = "" if not dark else """
@@ -60,14 +61,20 @@ class MainWindow:
                 paint_steps, automatic, contour, strength, iterations, rays, bark, prompt, front, back, left,
                 right, local_model, session, progress=gr.Progress()):
             if self.library is not None and local_model is None:
-                raise gr.Error("Choose a shape model or Configured default before generating.")
-            request = GenerationRequest(
-                op, None if self.cap.multi_view else image, name or "",
-                ShapeSettings(steps, guidance, seed, octree, chunks, randomize, background),
-                PaintSettings(paint_faces, paint_steps), automatic, contour, strength, iterations, rays, bark,
-                prompt or None, (front, back, left, right) if self.cap.multi_view else (None,) * 4,
-                local_model or None,
-            )
+                raise gr.Error("Choose a backend before generating.")
+            if local_model in self.native_choices:
+                request = GenerationRequest(
+                    op, image, name or "", ShapeSettings(seed=seed, randomize=randomize, remove_background=False),
+                    barking=False, backend=local_model,
+                )
+            else:
+                request = GenerationRequest(
+                    op, None if self.cap.multi_view else image, name or "",
+                    ShapeSettings(steps, guidance, seed, octree, chunks, randomize, background),
+                    PaintSettings(paint_faces, paint_steps), automatic, contour, strength, iterations, rays, bark,
+                    prompt or None, (front, back, left, right) if self.cap.multi_view else (None,) * 4,
+                    local_model or None,
+                )
             result = self._run(session, request, progress)
             return *self._result(result), result.seed, "Complete · backend worker resources reclaimed."
         return run
@@ -89,10 +96,10 @@ class MainWindow:
 
     def _export(self, kind, simplify, texture, faces, session, progress=gr.Progress()):
         selected = self.controller.result(session)
-        if not selected or not (selected.raw or (texture and selected.preview)):
+        if not selected or not (selected.raw or selected.original):
             raise gr.Error("Generate or open a suitable saved asset first.")
         response = self._run(
-            session, ExportRequest(selected.raw or selected.preview, selected.preview if selected.original else None,
+            session, ExportRequest(selected.raw or selected.original, selected.preview if selected.original else None,
                                     kind, simplify, texture, faces), progress,
         )
         return response.preview, response.export
@@ -130,6 +137,12 @@ class MainWindow:
         return "**Estimated stage peaks:** " + " · ".join(f"{stage} {amount / MIB:,.0f} MiB"
                                                          for stage, amount in estimates.items())
 
+    def _model_choices(self):
+        mini = "hunyuan3d-2mini/hunyuan3d-dit-v2-mini"
+        labels = {"": self.controller.backend.name, mini: "Hunyuan3D-2mini · Hunyuan PBR"}
+        return ([(labels.get(key, label), key) for label, key in self.library.choices()]
+                + [(profile.name, key) for key, profile in self.native_choices.items()])
+
     def build(self):
         cap = self.cap
         texturing = Operation.TEXTURED in cap.operations
@@ -138,25 +151,25 @@ class MainWindow:
             session = gr.State(value=lambda: Session(), delete_callback=self.controller.release)
             preferences = gr.BrowserState([cap.barking, False, False, False], storage_key="bark-bake-workspace-v1",
                                           secret=self.preferences_key)
-            gr.Markdown(
-                "# Bark & Bake\nReference to mesh · local 3D workspace  \n"
-                f"**Backend:** {self.controller.backend.name}", elem_id="brand",
-            )
+            introduction = "# Bark & Bake\nReference to mesh · local 3D workspace"
+            if self.library is None:
+                introduction += f"  \n**Backend:** {self.controller.backend.name}"
+            gr.Markdown(introduction, elem_id="brand")
             if self.library is None:
                 local_model = gr.State()
             else:
                 with gr.Row():
-                    local_model = gr.Dropdown(self.library.choices(), value="", label="Shape model",
-                                              info="Uses the connected Hunyuan worker and its configured paint model.")
+                    local_model = gr.Dropdown(self._model_choices(), value="", label="Backend")
                     reload_models = gr.Button("Refresh models", size="sm", scale=0)
-                with gr.Accordion("Add a local shape model", open=False):
+                model_detail = gr.Markdown("Hunyuan shape and the configured 4K PBR paint worker.")
+                with gr.Accordion("Model library", open=False):
                     gr.Textbox(value=str(self.library.root), label="Model library folder", interactive=False)
-                    gr.Markdown("Put a trusted single-view checkpoint folder containing `config.yaml` and "
-                                "`model.fp16.ckpt` in this library, then select **Refresh models**. "
-                                "The selection applies to your next generation.")
+                    gr.Markdown("Put single-view Hunyuan checkpoint folders (`config.yaml` plus `model.fp16.ckpt`) "
+                                "in the library. For Pixal3D and TRELLIS.2 use the GGUF layouts documented "
+                                "in the model setup guide. Select **Refresh models** after adding files.")
 
                 def refresh_models(selected):
-                    choices = self.library.choices()
+                    choices = self._model_choices()
                     value = selected if any(value == selected for _, value in choices) else None
                     return gr.update(choices=choices, value=value)
 
@@ -184,30 +197,31 @@ class MainWindow:
                         keep = gr.Button("Keep working")
                     with gr.Accordion("Advanced settings", open=False):
                         with gr.Row():
-                            background = gr.Checkbox(True, label="Remove background")
                             randomize = gr.Checkbox(True, label="Randomize seed")
-                        with gr.Row():
                             seed = gr.Slider(0, 10_000_000, 1234, step=1, label="Seed")
-                            steps = gr.Slider(1, 100, 45, step=1, label="Shape steps")
-                        with gr.Row():
-                            guidance = gr.Number(5.0, label="Guidance")
-                            octree = gr.Slider(16, 512, 256, step=1, label="Extraction resolution")
-                        chunks = gr.Slider(1000, 5_000_000, 8000, step=1, label="Decode chunk size")
-                        with gr.Row():
-                            paint_faces = gr.Slider(1000, 160_000, 160_000, step=1000, label="Paint triangle limit")
-                            paint_steps = gr.Slider(1, 60, 23, step=1, label="Texture steps")
-                        bark = gr.Checkbox(cap.barking, label="Fullscreen barking", interactive=cap.barking)
-                        automatic = gr.Checkbox(False, label="Automatic materials · Experimental",
-                                                interactive=material_enabled and texturing)
-                        contour = gr.Checkbox(False, label="Contour refinement · Experimental", interactive=cap.contour)
-                        rays = gr.Checkbox(False, label="Ray comparison · Experimental", interactive=cap.ray_comparison)
-                        with gr.Row():
-                            strength = gr.Slider(0, 1, .6, step=.05, label="Contour strength")
-                            iterations = gr.Slider(1, 48, 24, step=1, label="Contour iterations")
-                        estimate = gr.Button("Estimate worker RAM by stage", size="sm")
-                        estimate_status = gr.Markdown()
-                        estimate.click(self._estimate, [octree, paint_faces, automatic], estimate_status,
-                                       queue=False, api_visibility="private")
+                        with gr.Group() as hunyuan_options:
+                            with gr.Row():
+                                background = gr.Checkbox(True, label="Remove background")
+                                steps = gr.Slider(1, 100, 45, step=1, label="Shape steps")
+                            with gr.Row():
+                                guidance = gr.Number(5.0, label="Guidance")
+                                octree = gr.Slider(16, 512, 256, step=1, label="Extraction resolution")
+                            chunks = gr.Slider(1000, 5_000_000, 8000, step=1, label="Decode chunk size")
+                            with gr.Row():
+                                paint_faces = gr.Slider(1000, 160_000, 160_000, step=1000, label="Paint triangle limit")
+                                paint_steps = gr.Slider(1, 60, 23, step=1, label="Texture steps")
+                            bark = gr.Checkbox(cap.barking, label="Fullscreen barking", interactive=cap.barking)
+                            automatic = gr.Checkbox(False, label="Automatic materials · Experimental",
+                                                     interactive=material_enabled and texturing)
+                            contour = gr.Checkbox(False, label="Contour refinement · Experimental", interactive=cap.contour)
+                            rays = gr.Checkbox(False, label="Ray comparison · Experimental", interactive=cap.ray_comparison)
+                            with gr.Row():
+                                strength = gr.Slider(0, 1, .6, step=.05, label="Contour strength")
+                                iterations = gr.Slider(1, 48, 24, step=1, label="Contour iterations")
+                            estimate = gr.Button("Estimate worker RAM by stage", size="sm")
+                            estimate_status = gr.Markdown()
+                            estimate.click(self._estimate, [octree, paint_faces, automatic], estimate_status,
+                                           queue=False, api_visibility="private")
                     workflow = gr.Markdown("Ready.")
                     with gr.Accordion("Resource and worker status", open=True):
                         resource_status = gr.Markdown()
@@ -262,6 +276,20 @@ class MainWindow:
                             gallery = gr.Gallery(label="Inspection views", columns=3, interactive=False)
                             finishing_report = gr.JSON(label="Finishing report")
                             finishing_file = gr.DownloadButton(label="Accepted corrected GLB")
+
+            if self.library is not None:
+                def show_backend(selected):
+                    profile = self.native_choices.get(selected)
+                    if profile:
+                        detail = (f"Experimental · {profile.resolution} shape/PBR field, {profile.atlas} atlas. "
+                                  "Supply a reviewed transparent reference. Seed controls apply; "
+                                  "native settings are fixed for the first fit tests.")
+                    else:
+                        detail = "Hunyuan shape and the configured 4K PBR paint worker."
+                    return detail, gr.update(visible=profile is None), gr.update(visible=profile is None and cap.text_reference)
+
+                local_model.change(show_backend, local_model, [model_detail, hunyuan_options, prompt],
+                                   queue=False, api_visibility="private")
 
             pref_controls = [bark, automatic, contour, rays]
             pref_flags = [cap.barking, material_enabled and texturing, cap.contour, cap.ray_comparison]

@@ -21,8 +21,11 @@
 │   ├── application.py                     # Frontend composition, mounting and instance ownership
 │   ├── backends.py                        # Typed backend protocol and out-of-process Hunyuan adapter
 │   ├── controller.py                      # Session, reset and cancellation ownership
+│   ├── guarded_job.py                     # Shared subprocess, cleanup and worker lifecycle
 │   ├── model_library.py                   # Trusted local Hunyuan shape checkpoint discovery
 │   ├── models.py                          # Requests, results, capabilities and validation
+│   ├── native_backend.py                  # Per-request Pixal3D and TRELLIS.2 CLI adapter
+│   ├── native_runner.py                   # Scope/VRAM admission and native GLB validation
 │   ├── reference.py                       # Image preparation and original procedural artwork
 │   ├── storage.py                         # Safe discovery and presentation of saved assets
 │   └── ui.py                              # Independent dark/orange Gradio workspace
@@ -42,8 +45,11 @@
 │   └── residency.py                       # Shared lease and reclamation checks
 ├── scripts/
 │   ├── compare_app_outputs.py             # Numeric and decoded-pixel A/B comparison
+│   ├── launch_model_lab.sh                # Isolated model-lab launch and model folder selection
+│   ├── model_files.json                   # Pinned weight sizes and hashes (metadata only)
 │   ├── prepare_reference_key.py           # Straight-alpha PNG prep from a still
 │   ├── landmark_vision.py                 # Independent landmark proposal methods
+│   ├── setup_model_library.py             # Create and verify a user-supplied models folder
 │   └── watchdog.py                        # systemd-scoped external command supervision
 ├── tests/test_application.py              # Model-free frontend, adapter and session tests
 └── tools/ray_reconstruction.py            # Analytical sparse-ray allocation and AO filtering

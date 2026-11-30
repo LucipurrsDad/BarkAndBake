@@ -10,9 +10,10 @@ from fastapi import FastAPI, Request, Response
 import gradio as gr
 import uvicorn
 
-from bark_and_bake.backends import DisconnectedBackend, HunyuanConfig, HunyuanWorker
+from bark_and_bake.backends import BackendRouter, DisconnectedBackend, HunyuanConfig, HunyuanWorker
 from bark_and_bake.controller import SessionController
 from bark_and_bake.model_library import ModelLibrary
+from bark_and_bake.native_backend import NativeWorker, PROFILES
 from bark_and_bake.reference import UPLOAD_LIMIT, bark_animation
 from bark_and_bake.storage import AssetStorage
 from bark_and_bake.ui import MainWindow
@@ -20,11 +21,19 @@ from bark_and_bake.ui import MainWindow
 
 class Application:
     def __init__(self, store: Path, state: Path, config: HunyuanConfig | None, *,
-                 dark: bool = True, library: ModelLibrary | None = None):
+                 dark: bool = True, library: ModelLibrary | None = None, native_cli: Path | None = None):
         self.storage = AssetStorage(store)
         self.state = state
         self.state.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.backend = HunyuanWorker(config, self.storage, self.state / "jobs", library) if config else DisconnectedBackend()
+        self.hunyuan = HunyuanWorker(config, self.storage, self.state / "jobs", library) if config else None
+        self.backend = self.hunyuan or DisconnectedBackend()
+        self.native_choices = {}
+        if native_cli:
+            if not self.hunyuan or not library or config.multi_view or not config.texturing:
+                raise ValueError("Native backends require a model library and a single-view Hunyuan paint worker.")
+            native = NativeWorker(native_cli, library.root / "native", self.hunyuan.jobs)
+            self.backend = BackendRouter(self.hunyuan, {key: native for key in PROFILES})
+            self.native_choices = PROFILES
         self.controller = SessionController(self.backend, self.storage)
         self.dark = dark
         self.library = library
@@ -62,16 +71,17 @@ class Application:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as error:
                 raise RuntimeError("An application already owns this state directory.") from error
-            if isinstance(self.backend, HunyuanWorker):
-                bark_animation(self.backend.config.assets)
-                warning = self.backend.recover()
+            if self.hunyuan:
+                bark_animation(self.hunyuan.config.assets)
+                warning = self.hunyuan.jobs.recover()
                 if warning:
                     print(warning, flush=True)
             preference_key = self.state / "preferences.key"
             if not preference_key.exists():
                 preference_key.touch(mode=0o600)
                 preference_key.write_text(token_hex(32))
-            window = MainWindow(self.controller, preference_key.read_text(), dark=self.dark, library=self.library)
+            window = MainWindow(self.controller, preference_key.read_text(), dark=self.dark, library=self.library,
+                                native_choices=self.native_choices)
             app = self.web_app(window)
             try:
                 uvicorn.run(app, host=host, port=port, access_log=False)

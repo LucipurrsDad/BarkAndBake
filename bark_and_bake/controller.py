@@ -72,7 +72,7 @@ class SessionController:
             with self._lock:
                 if page.closed:
                     raise Cancelled("The page was reset before this result could be displayed.")
-                if result.raw is not None:
+                if result.raw is not None or result.original is not None:
                     page.result = result
             return result
         except BackendError as error:

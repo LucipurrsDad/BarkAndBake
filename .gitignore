@@ -5,5 +5,7 @@ __pycache__/
 /save_dir/
 /validation-runs/
 /.cache/
+/models/
 *.safetensors
 *.ckpt
+*.gguf

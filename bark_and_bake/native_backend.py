@@ -1,0 +1,131 @@
+# SPDX-FileCopyrightText: 2026 Bark & Bake contributors
+# SPDX-License-Identifier: GPL-3.0-only
+"""Bark & Bake adapter for a separately installed ROCm trellis.cpp CLI."""
+
+from dataclasses import dataclass
+import os
+from pathlib import Path
+import secrets
+import shutil
+import sys
+
+from bark_and_bake.guarded_job import GuardedJobs, supervised
+from bark_and_bake.models import BackendError, Capabilities, GenerationRequest, Operation, Result
+from bark_and_bake.reference import check_image
+from hy3dpaint.residency import write_json
+
+
+@dataclass(frozen=True)
+class NativeProfile:
+    name: str
+    family: str
+    resolution: int
+    atlas: int
+    shape_vram_mib: int
+    texture_vram_mib: int
+    required: tuple[str, ...]
+    paint: str
+
+
+PROFILES = {
+    "native:pixal3d": NativeProfile(
+        "Pixal3D · ROCm (experimental)", "pixal3d", 1024, 2048, 8192, 9216,
+        ("pixal3d_naf.gguf", "pixal3d_ss_flow.gguf", "pixal3d_shape_flow_512.gguf",
+         "pixal3d_shape_flow_1024.gguf"), "pixal3d_tex_flow_1024.gguf"),
+    "native:trellis2": NativeProfile(
+        "TRELLIS.2 · ROCm (experimental)", "trellis", 512, 1024, 6144, 8192,
+        ("ss_flow.gguf", "shape_flow_512.gguf"), "tex_flow_512.gguf"),
+}
+SHARED = ("dinov3.gguf", "ss_dec.gguf", "shape_dec.gguf")
+STEPS = 12
+MAX_TOKENS = 12288
+
+
+class NativeWorker:
+    name = "trellis.cpp · ROCm"
+    capabilities = Capabilities(frozenset({Operation.SHAPE, Operation.TEXTURED}))
+
+    def __init__(self, executable: Path, models: Path, jobs: GuardedJobs):
+        self.executable = executable
+        self.models = models
+        self.jobs = jobs
+
+    def _check_installation(self, profile, textured):
+        if not self.executable.is_file() or not os.access(self.executable, os.X_OK):
+            raise BackendError("The separately installed ROCm trellis-cli executable is missing.")
+        required = SHARED + profile.required + ((profile.paint, "tex_dec.gguf") if textured else ())
+        for name in required:
+            try:
+                with (self.models / name).open("rb") as weights:
+                    if weights.read(4) == b"GGUF":
+                        continue
+            except OSError:
+                pass
+            raise BackendError(f"Missing or invalid {name}. See the native model library setup.")
+
+    def _command(self, profile, seed, folder, textured):
+        args = [str(self.executable), str(folder / "reference.png"), str(folder / "asset.glb"),
+                "--models", str(self.models), "--model", profile.family, "--backend", "ROCm",
+                "--gpu", "0", "--require-gpu", "--sched", "off", "--threads", "4",
+                "--seed", str(seed), "--steps", str(STEPS), "--res", str(profile.resolution),
+                "--max-tokens", str(MAX_TOKENS)]
+        if textured:
+            args += ["--tex-res", str(profile.resolution), "--atlas", str(profile.atlas), "--webp", "off"]
+        else:
+            args.append("--no-texture")
+        return args
+
+    def run(self, request: GenerationRequest, cancelled, progress):
+        profile = PROFILES.get(request.backend)
+        if profile is None or request.local_model:
+            raise BackendError("Select a configured native model.")
+        self.capabilities.require(request)
+        request.validate()
+        if request.image is None:
+            raise BackendError("Use a reviewed, transparent reference for this native model.")
+        check_image(request.image)
+        image = request.image.convert("RGBA")
+        low, high = image.getchannel("A").getextrema()
+        if low == 255 or high == 0:
+            raise BackendError("This native model needs a reference with foreground and transparent background.")
+        textured = request.operation == Operation.TEXTURED
+        self._check_installation(profile, textured)
+        seed = secrets.randbelow(10_000_001) if request.shape.randomize else int(request.shape.seed)
+
+        def prepare(folder):
+            image.save(folder / "reference.png", format="PNG")
+            record = folder / "native.json"
+            write_json(record, {
+                "command": self._command(profile, seed, folder, textured),
+                "gpu_working_mib": profile.texture_vram_mib if textured else profile.shape_vram_mib,
+                "host_working_mib": 12 * 1024,
+                "atlas": profile.atlas if textured else None,
+            })
+            runner = [sys.executable, "-u", "-m", "bark_and_bake.native_runner", str(record)]
+            return supervised(f"Bark & Bake · {profile.name}", folder, runner), dict(os.environ)
+
+        def finish(folder, result):
+            report = {
+                "asset_name": request.name.strip() or profile.name,
+                "seed": seed,
+                "model": profile.name,
+                "params": {"geometry_resolution": profile.resolution, "steps": STEPS, "max_tokens": MAX_TOKENS,
+                           "texture_field_resolution": profile.resolution if textured else None,
+                           "atlas_size": profile.atlas if textured else None},
+                **result[0],
+            }
+            root = self.jobs.storage.root
+            staging = root / f".native-{folder.name}"
+            destination = root / folder.name
+            write_json(folder / "outputs.json", [str(staging)])
+            staging.mkdir(mode=0o700)
+            mesh_name = "textured_mesh.glb" if textured else "white_mesh.glb"
+            shutil.copyfile(folder / "asset.glb", staging / mesh_name)
+            shutil.copyfile(folder / "reference.png", staging / "reference.png")
+            write_json(staging / "generation_report.json", report)
+            staging.rename(destination)
+            mesh = self.jobs.storage.owned_file(destination / mesh_name)
+            return Result(raw=None if textured else mesh, preview=mesh, original=mesh if textured else None,
+                          report=report, seed=seed)
+
+        return self.jobs.run(cancelled, progress, prepare, finish)

@@ -4,9 +4,11 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from io import BytesIO
 import json
 import os
 from pathlib import Path
+import struct
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
@@ -17,13 +19,16 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from bark_and_bake.application import Application
-from bark_and_bake.backends import DisconnectedBackend, HunyuanConfig, HunyuanWorker, read_record
+from bark_and_bake.backends import BackendRouter, DisconnectedBackend, HunyuanConfig, HunyuanWorker
 from bark_and_bake.controller import Session, SessionController
 from bark_and_bake.model_library import ModelLibrary
+from bark_and_bake.guarded_job import GuardedJobs, read_record
 from bark_and_bake.models import (
     BackendError, Cancelled, Capabilities, ExportRequest, GenerationRequest, Operation, Result, ShapeSettings,
 )
 from bark_and_bake.reference import bark_animation, key_image
+from bark_and_bake.native_backend import NativeWorker, PROFILES
+from bark_and_bake.native_runner import execute as run_native, mesh_report
 from bark_and_bake.storage import AssetStorage
 from bark_and_bake.ui import MainWindow
 from hy3dpaint.host_memory import GIB, HostSample, ResourceLimit, launch_limits
@@ -216,7 +221,8 @@ class ApplicationTests(unittest.TestCase):
                                model_path="default/model", subfolder="default-shape")
         backend = HunyuanWorker(config, self.storage, self.root / "jobs", library)
         selected = replace(self.request, local_model=key)
-        with patch.dict(os.environ, {"BARK_WORKER_SCOPE": "test.scope"}):
+        with (patch.dict(os.environ, {"BARK_WORKER_SCOPE": "test.scope"}),
+              patch("bark_and_bake.guarded_job.current_cgroup", return_value=Path("/test.scope"))):
             default_command, _ = backend._command(Operation.SHAPE, self.root / "request.json")
             command, _ = backend._command(Operation.SHAPE, self.root / "request.json",
                                           backend._model_folder(selected))
@@ -232,11 +238,80 @@ class ApplicationTests(unittest.TestCase):
 
     def test_optional_library_appears_next_to_backend(self):
         root = self.root / "checkpoints"
-        root.mkdir()
-        window = MainWindow(self.controller, "test", library=ModelLibrary(root))
+        mini = root / "hunyuan3d-2mini/hunyuan3d-dit-v2-mini"
+        mini.mkdir(parents=True)
+        for name in ("config.yaml", "model.fp16.ckpt"):
+            (mini / name).write_text("test")
+        window = MainWindow(self.controller, "test", library=ModelLibrary(root), native_choices=PROFILES)
         config = window.build().get_config_file()
         choices = [item["props"] for item in config["components"] if item["type"] == "dropdown"]
-        self.assertTrue(any(props["label"] == "Shape model" and props["value"] == "" for props in choices))
+        selector = next(props for props in choices if props["label"] == "Backend")
+        self.assertEqual(selector["value"], "")
+        expected_keys = {"", "hunyuan3d-2mini/hunyuan3d-dit-v2-mini", *PROFILES}
+        self.assertEqual({key for _, key in selector["choices"]}, expected_keys)
+
+    def test_native_options_route_per_request_and_keep_default(self):
+        other = ControllableBackend()
+        other.output = Result(preview=Path("native.glb"), original=Path("native.glb"))
+        router = BackendRouter(self.fake, {"native:pixal3d": other})
+        controller = SessionController(router, self.storage)
+        request = replace(self.request, backend="native:pixal3d")
+        self.assertIs(controller.run(self.page, request, lambda *_: None), other.output)
+        self.assertIs(controller.result(self.page), other.output)
+        self.assertIs(controller.run(Session(), self.request, lambda *_: None), self.fake.output)
+        with self.assertRaisesRegex(BackendError, "not been configured"):
+            controller.run(self.page, replace(request, backend="native:unknown"), lambda *_: None)
+
+    def test_native_command_pins_quality_and_forbids_fallback(self):
+        native = NativeWorker(self.root / "trellis-cli", self.root / "models",
+                              GuardedJobs(self.storage, self.root / "jobs"))
+        profile = PROFILES["native:pixal3d"]
+        args = native._command(profile, 1234, self.root, True)
+        for flag, value in (("--backend", "ROCm"), ("--sched", "off"), ("--seed", "1234"),
+                            ("--tex-res", "1024"), ("--atlas", "2048"), ("--webp", "off")):
+            self.assertEqual(args[args.index(flag) + 1], value)
+        self.assertIn("--require-gpu", args)
+        self.assertIn("--no-texture", native._command(profile, 1234, self.root, False))
+        with self.assertRaisesRegex(BackendError, "transparent background"):
+            native.run(replace(self.request, backend="native:pixal3d", image=Image.new("RGB", (8, 8))),
+                       Event(), lambda *_: None)
+
+    def test_native_vram_preflight_starts_no_engine_when_headroom_is_low(self):
+        counter = self.root / "mem_info_vram_used"
+        counter.write_text(str(12 * GIB))
+        counter.with_name("mem_info_vram_total").write_text(str(16 * GIB))
+        record = {"host_working_mib": 12 * 1024, "gpu_working_mib": 9 * 1024}
+        with (patch("bark_and_bake.native_runner.required_worker_scope",
+                    return_value=(self.root, self.root, 18 * GIB, 20 * GIB, 0)),
+              patch("bark_and_bake.native_runner.amd_counter", return_value=counter),
+              patch("bark_and_bake.native_runner.subprocess.Popen") as process):
+            with self.assertRaisesRegex(ResourceLimit, "Insufficient graphics-inclusive VRAM"):
+                run_native(record, self.root)
+            process.assert_not_called()
+
+    def test_native_glb_checks_embedded_lossless_atlas(self):
+        png = BytesIO()
+        Image.new("RGB", (4, 4)).save(png, format="PNG")
+        payload = png.getvalue()
+        binary = payload + bytes(-len(payload) % 4)
+        data = json.dumps({
+            "buffers": [{"byteLength": len(payload)}],
+            "meshes": [{"primitives": [{"indices": 0, "material": 0}]}],
+            "accessors": [{"count": 3}],
+            "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0},
+                                                  "metallicRoughnessTexture": {"index": 0}}}],
+            "textures": [{"source": 0}],
+            "images": [{"mimeType": "image/png", "bufferView": 0}],
+            "bufferViews": [{"byteLength": len(payload)}],
+        }).encode()
+        data += b" " * (-len(data) % 4)
+        output = self.root / "native.glb"
+        output.write_bytes(struct.pack("<4sII", b"glTF", 2, 28 + len(data) + len(binary))
+                           + struct.pack("<I4s", len(data), b"JSON") + data
+                           + struct.pack("<I4s", len(binary), b"BIN\x00") + binary)
+        self.assertEqual(mesh_report(output, 4), {"number_of_faces": 1})
+        with self.assertRaisesRegex(ValueError, "atlas size"):
+            mesh_report(output, 8)
 
     def test_automatic_materials_keep_the_original_and_reconstructed_downloads(self):
         worker = HunyuanWorker(HunyuanConfig(self.root / "unused.py", Path("/usr/bin/python3"),
