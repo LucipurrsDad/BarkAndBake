@@ -1,0 +1,28 @@
+name: Research archive check
+on:
+  push:
+    branches: [experimental/chatgpt-research]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download and verify archive
+        run: |
+          set -eu
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/source.tar.gz" 'https://github.com/LucipurrsDad/BarkAndBake/releases/download/v0.001/Bark.Bake.tar.gz'
+          echo "9cb8cb404fd845ebecf598c48a05e368fb9552bbd973ff62ffdb589b1b8ffc5b  $RUNNER_TEMP/source.tar.gz" | sha256sum -c -
+      - name: Inspect archive safely without executing source
+        run: |
+          python - <<'PY'
+          import os, tarfile, pathlib
+          with tarfile.open(os.path.join(os.environ['RUNNER_TEMP'],'source.tar.gz')) as t:
+              members=t.getmembers()
+              print('Entries:',len(members))
+              print('Uncompressed regular-file bytes:',sum(m.size for m in members if m.isfile()))
+              print('Unsafe path entries:',sum(pathlib.PurePosixPath(m.name).is_absolute() or '..' in pathlib.PurePosixPath(m.name).parts for m in members))
+              print('Links:',sum(m.issym() or m.islnk() for m in members))
+              print('License files:',sum('license' in pathlib.PurePosixPath(m.name).name.lower() for m in members if m.isfile()))
+          PY
