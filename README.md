@@ -1,10 +1,12 @@
 # Bark & Bake
 
-This repository contains reference-preparation guidance and standalone research source for the Bark & Bake Hunyuan 3D 2.1 project. The preparation tool runs on CPU and does not require the Bark & Bake application or model weights.
+This repository contains the **independently authored Bark & Bake Gradio frontend preview**, CPU-only reference preparation, supervision utilities, and reconstruction research for Hunyuan 3D 2.1. It does **not** bundle the Tencent-derived inference backend or model weights. The preparation CLI and frontend can start without Torch, ROCm, or model downloads; generation requires a separately installed, compatible Bark & Bake worker.
 
 ## Independent application preview
 
-This repository includes an independently authored Gradio frontend. It starts without inference models and connects to a separately installed compatible Hunyuan ROCm worker. On the tested ROCm setup, all three A/B pairs matched across geometry, textures, coverage, and rendered views.
+This repository includes a modular, independently authored Gradio frontend that starts without inference models and connects to a separately installed **Bark & Bake-compatible** Hunyuan ROCm worker through its version-1 worker protocol. An unmodified upstream Tencent checkout is **not** sufficient. The frontend has been **published to GitHub `main` but has not replaced the existing installed desktop launcher**.
+
+On the tested ROCm setup, **all 3 paired end-to-end production runs (6 total)** matched exactly on prepared RGB/alpha, initial shape and paint latent hashes, raw and painted geometry, UVs, decoded material maps/masks, and resolved texture coverage. **All 12 matched Blender comparison views were pixel-identical.** This validates frontend equivalence for the three tested configurations, **not** every optional experimental capability or every input.
 
 ```sh
 python3.11 -m venv .venv
@@ -12,7 +14,23 @@ python3.11 -m venv .venv
 .venv/bin/python -m bark_and_bake
 ```
 
-Open <http://127.0.0.1:7862>. See [installation and backend connection](docs/application-install.md), [architecture](docs/application-architecture.md), [backend interface](docs/backend-interface.md), [evaluation status](docs/application-validation.md), and [licenses](docs/application-licenses.md). The existing production app and launcher remain the validated default.
+Open <http://127.0.0.1:7862>. Without a compatible backend, reference preparation and saved-file inspection work, but generation-dependent controls remain disabled. For inference, supply the existing worker paths as described in [installation and rollback](docs/application-install.md); the public repository does not install or replace the backend. See [architecture](docs/application-architecture.md), [backend interface](docs/backend-interface.md), [A/B validation](docs/application-validation.md), and [licenses](docs/application-licenses.md). **The installed production app and launcher remain unchanged.**
+
+### Verified A/B texture coverage (November 30, 2026)
+
+The percentages below are from the **same three reference images run through each frontend**, with identical outcomes for both. Coverage is broken down by non-overlapping acquisition/recovery stages; it is **not** a general performance guarantee.
+
+| Reference | Strict projection | Same-face recovery | Targeted-view recovery | Unresolved | Verified textured mesh |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Girl with a Pearl Earring | 93.64% | 1.50% | 4.33% | **0.53%** | 160,000 triangles |
+| Crested bird | 50.38% | 6.24% | 11.58% | **31.81%** | 160,000 triangles |
+| Backlit portrait | 75.94% | 8.07% | 9.64% | **6.35%** | 160,000 triangles |
+
+All three paired exports contained lossless **4096×4096** textures and reimported in Blender. The bird's substantial unresolved region is a **shared backend limitation**, not a difference introduced by the new UI; percentages may differ by 0.01 point from rounding. Do not treat earlier approximately 99% results on other assets as a universal coverage claim.
+
+**Frontend overhead and checks:** Idle RSS was **158 MiB** for the independent frontend versus **1,147 MiB** for the patched frontend (about **86% less**). The independent frontend passed **13 CPU tests** locally and in GitHub Actions without Torch. Cancellation, forced worker termination, resource admission, recovery, export, and ten-view ROCm CLIPSeg projection regression were exercised. The measured engine time varied by −0.4% to +2.2% across matched pairs; no inference-speed improvement is claimed. The production launcher was not changed. Refer to the [validation report](docs/application-validation.md) for exact conditions and caveats.
+
+**Validation scope:** Automatic material reconstruction and Blender finishing have separate targeted checks, but they were disabled in the three main A/B generations. Landmark/ray-driven geometry deformation remains experimental and has **not** demonstrated successful correction of real generated meshes.
 
 ## How to use the tool
 
@@ -53,4 +71,4 @@ Local landmark correction reduced known damaged-mesh held-out 3D RMSE by 54.6%, 
 - [Vision-assisted landmark correspondence](docs/landmark-vision.md) and [landmark, ray, and material experiments](docs/landmark-ray-correction.md)
 - [Landmark proposal code](scripts/landmark_vision.py), [analytical ray reconstruction](tools/ray_reconstruction.py), and the [standalone Linux supervisor](docs/supervisor.md)
 
-Upstream context: [Hunyuan3D 2.1 technical report](https://arxiv.org/abs/2506.15442) and [Tencent implementation](https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1). The standalone source with SPDX headers is licensed under [GPL-3.0-only](LICENSES/GPL-3.0-only.txt). This source snapshot does not contain the integrated inference app, model weights, or demo assets. It does not modify the existing releases.
+Upstream context: [Hunyuan3D 2.1 technical report](https://arxiv.org/abs/2506.15442) and [Tencent implementation](https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1). The standalone source with SPDX headers is licensed under [GPL-3.0-only](LICENSES/GPL-3.0-only.txt). This public source tree includes the independent frontend but **not** the separately installed integrated Hunyuan inference backend, weights, legacy Tencent frontend, or private demo/test assets. It does not update the previous release archives or change the installed production launcher.
