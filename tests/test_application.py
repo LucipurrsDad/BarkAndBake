@@ -18,6 +18,7 @@ from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
 from gradio.state_holder import SessionState
+import numpy as np
 from PIL import Image
 
 from bark_and_bake.application import Application
@@ -30,7 +31,7 @@ from bark_and_bake.models import (
 )
 from bark_and_bake.reference import bark_animation, key_image
 from bark_and_bake.native_backend import NativeWorker, PROFILES
-from bark_and_bake.native_runner import execute as run_native, mesh_report
+from bark_and_bake.native_runner import execute as run_native, mesh_report, topology_report
 from bark_and_bake.notifications import notify_generation
 from bark_and_bake.storage import AssetStorage
 from bark_and_bake.ui import MainWindow
@@ -359,13 +360,18 @@ class ApplicationTests(unittest.TestCase):
     def test_native_command_pins_quality_and_forbids_fallback(self):
         native = NativeWorker(self.root / "trellis-cli", self.root / "models",
                               GuardedJobs(self.storage, self.root / "jobs"))
-        profile = PROFILES["native:pixal3d"]
-        args = native._command(profile, 1234, self.root, True, "input-alpha")
-        for flag, value in (("--backend", "ROCm"), ("--sched", "off"), ("--seed", "1234"),
-                            ("--tex-res", "1024"), ("--atlas", "2048"), ("--webp", "off")):
-            self.assertEqual(args[args.index(flag) + 1], value)
-        self.assertIn("--require-gpu", args)
-        self.assertIn("--no-texture", native._command(profile, 1234, self.root, False, "threshold"))
+        for profile in PROFILES.values():
+            with self.subTest(model=profile.family):
+                args = native._command(profile, 1234, self.root, True, "input-alpha")
+                for flag, value in (("--backend", "ROCm"), ("--sched", "off"), ("--seed", "1234"),
+                                    ("--res", "1024"), ("--tex-res", "1024"), ("--atlas", "4096"),
+                                    ("--webp", "off")):
+                    self.assertEqual(args[args.index(flag) + 1], value)
+                self.assertIn("--require-gpu", args)
+                self.assertIn("--no-texture", native._command(profile, 1234, self.root, False, "threshold"))
+        trellis = PROFILES["native:trellis2"]
+        self.assertIn("shape_flow_1024.gguf", trellis.required)
+        self.assertEqual(trellis.paint, "tex_flow_1024.gguf")
 
     def test_native_jobs_preserve_real_alpha_and_automatically_matte_opaque_references(self):
         jobs = GuardedJobs(self.storage, self.root / "jobs")
@@ -425,25 +431,53 @@ class ApplicationTests(unittest.TestCase):
         png = BytesIO()
         Image.new("RGB", (4, 4)).save(png, format="PNG")
         payload = png.getvalue()
-        binary = payload + bytes(-len(payload) % 4)
+        positions = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
+        indices = struct.pack("<3I", 0, 1, 2)
+        unpadded = positions + indices + payload
+        binary = unpadded + bytes(-len(unpadded) % 4)
         data = json.dumps({
-            "buffers": [{"byteLength": len(payload)}],
-            "meshes": [{"primitives": [{"indices": 0, "material": 0}]}],
-            "accessors": [{"count": 3}],
+            "buffers": [{"byteLength": len(unpadded)}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "material": 0}]}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
+                          {"bufferView": 1, "componentType": 5125, "count": 3, "type": "SCALAR"}],
             "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0},
                                                   "metallicRoughnessTexture": {"index": 0}}}],
             "textures": [{"source": 0}],
-            "images": [{"mimeType": "image/png", "bufferView": 0}],
-            "bufferViews": [{"byteLength": len(payload)}],
+            "images": [{"mimeType": "image/png", "bufferView": 2}],
+            "bufferViews": [{"byteLength": len(positions)},
+                            {"byteOffset": len(positions), "byteLength": len(indices)},
+                            {"byteOffset": len(positions) + len(indices), "byteLength": len(payload)}],
         }).encode()
         data += b" " * (-len(data) % 4)
         output = self.root / "native.glb"
         output.write_bytes(struct.pack("<4sII", b"glTF", 2, 28 + len(data) + len(binary))
                            + struct.pack("<I4s", len(data), b"JSON") + data
                            + struct.pack("<I4s", len(binary), b"BIN\x00") + binary)
-        self.assertEqual(mesh_report(output, 4), {"number_of_faces": 1})
+        report = mesh_report(output, 4)
+        self.assertEqual(report["number_of_faces"], 1)
+        self.assertEqual(report["mesh_topology"]["boundary_edges"], 3)
+        self.assertFalse(report["mesh_topology"]["edge_watertight"])
         with self.assertRaisesRegex(ValueError, "atlas size"):
             mesh_report(output, 8)
+
+    def test_native_topology_distinguishes_seams_holes_and_nonmanifold_edges(self):
+        vertices = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=np.float32)
+        faces = np.array([[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]])
+        split_vertices = vertices[faces.ravel()]
+        split_faces = np.arange(len(split_vertices)).reshape(-1, 3)
+        closed = topology_report(split_vertices, split_faces)
+        self.assertTrue(closed["edge_watertight"])
+        self.assertEqual(closed["winding_conflicts"], 0)
+        open_mesh = topology_report(vertices, faces[:-1])
+        self.assertFalse(open_mesh["edge_watertight"])
+        self.assertEqual(open_mesh["boundary_edges"], 3)
+        doubled = topology_report(vertices, np.concatenate([faces, faces[:1]]))
+        self.assertFalse(doubled["edge_watertight"])
+        self.assertEqual(doubled["nonmanifold_edges"], 3)
+        self.assertEqual(doubled["duplicate_triangles"], 1)
+        reversed_face = faces.copy()
+        reversed_face[0] = faces[0, ::-1]
+        self.assertEqual(topology_report(vertices, reversed_face)["winding_conflicts"], 3)
 
     def test_automatic_materials_keep_the_original_and_reconstructed_downloads(self):
         worker = HunyuanWorker(HunyuanConfig(self.root / "unused.py", Path("/usr/bin/python3"),

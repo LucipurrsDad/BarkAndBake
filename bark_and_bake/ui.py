@@ -298,8 +298,8 @@ class MainWindow:
                     profile = self.native_choices.get(selected)
                     if profile:
                         detail = (f"Experimental · {profile.resolution} shape/PBR field, {profile.atlas} atlas. "
-                                  "Uses provided alpha or removes the background during generation. Seed controls apply; "
-                                  "native settings are fixed for the first fit tests.")
+                                  "Uses provided alpha or removes the background during generation. "
+                                  "See Statistics for open edges and other mesh checks.")
                     else:
                         detail = "Hunyuan shape and the configured 4K PBR paint worker."
                     return detail, gr.update(visible=profile is None), gr.update(visible=profile is None and cap.text_reference)

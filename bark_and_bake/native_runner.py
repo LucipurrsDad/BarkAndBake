@@ -11,6 +11,7 @@ import subprocess
 import sys
 from time import monotonic
 
+import numpy as np
 from PIL import Image
 
 from bark_and_bake.guarded_job import read_record
@@ -25,6 +26,56 @@ def amd_counter():
     if len(devices) != 1:
         raise ResourceLimit("The experimental native adapter requires one visible AMD PCI VRAM counter.")
     return devices.pop()
+
+
+def read_accessor(stream, data, bin_start, bin_size, index, kind, components):
+    accessor = data["accessors"][index]
+    view = data["bufferViews"][accessor["bufferView"]]
+    dtype = {5121: "u1", 5123: "<u2", 5125: "<u4"} if kind == "SCALAR" else {5126: "<f4"}
+    element = np.dtype(dtype[accessor["componentType"]])
+    row = components * element.itemsize
+    length = accessor["count"] * row
+    view_offset = view.get("byteOffset", 0)
+    offset = accessor.get("byteOffset", 0)
+    if (accessor["type"] != kind or "sparse" in accessor or view.get("buffer", 0) != 0
+            or view.get("byteStride", row) != row or length <= 0 or offset < 0 or view_offset < 0
+            or offset + length > view["byteLength"] or view_offset + view["byteLength"] > bin_size):
+        raise ValueError("The native GLB has an invalid geometry buffer.")
+    stream.seek(bin_start + view_offset + offset)
+    return np.frombuffer(stream.read(length), dtype=element)
+
+
+def topology_report(vertices, faces):
+    # Weld exact positions in the audit only, so UV charts and split normals
+    # do not make a closed exported surface look open.
+    _, vertices_by_position = np.unique(vertices, axis=0, return_inverse=True)
+    faces = vertices_by_position.reshape(-1)[faces].astype(np.uint64)
+    ordered_faces = np.sort(faces, axis=1)
+    collapsed = np.any(ordered_faces[:, 1:] == ordered_faces[:, :-1], axis=1)
+    unique_faces = np.unique(ordered_faces[~collapsed], axis=0)
+    duplicates = len(faces) - int(collapsed.sum()) - len(unique_faces)
+    faces = faces[~collapsed]
+    boundary = nonmanifold = winding = 0
+    if len(faces):
+        start = faces.ravel()
+        end = np.roll(faces, -1, axis=1).ravel()
+        edges = (np.minimum(start, end) << 32) | np.maximum(start, end)
+        order = np.argsort(edges)
+        sorted_edges = edges[order]
+        groups = np.r_[0, np.flatnonzero(sorted_edges[1:] != sorted_edges[:-1]) + 1]
+        count = np.diff(groups, append=len(edges))
+        forward = np.add.reduceat((start < end)[order], groups)
+        boundary = int(np.count_nonzero(count == 1))
+        nonmanifold = int(np.count_nonzero(count > 2))
+        winding = int(np.count_nonzero((count == 2) & (forward != 1)))
+    return {
+        "edge_watertight": bool(len(faces) and not (boundary or nonmanifold or duplicates or collapsed.any())),
+        "boundary_edges": boundary,
+        "nonmanifold_edges": nonmanifold,
+        "winding_conflicts": winding,
+        "collapsed_triangles": int(collapsed.sum()),
+        "duplicate_triangles": duplicates,
+    }
 
 
 def mesh_report(path, atlas):
@@ -43,10 +94,20 @@ def mesh_report(path, atlas):
         if len(buffers) != 1 or "uri" in buffers[0] or not 0 <= bin_size - buffers[0]["byteLength"] <= 3:
             raise ValueError("The native GLB must be self-contained.")
         primitives = [p for mesh in data["meshes"] for p in mesh["primitives"]]
-        accessors = data["accessors"]
-        triangle_indices = sum(accessors[p["indices"]]["count"] for p in primitives
-                               if p.get("mode", 4) == 4)
-        if not triangle_indices or triangle_indices % 3:
+        positions, triangles = [], []
+        vertex_offset = 0
+        for primitive in primitives:
+            if primitive.get("mode", 4) != 4:
+                continue
+            vertices = read_accessor(stream, data, bin_start, bin_size,
+                                     primitive["attributes"]["POSITION"], "VEC3", 3).reshape(-1, 3)
+            indices = read_accessor(stream, data, bin_start, bin_size, primitive["indices"], "SCALAR", 1)
+            if indices.size % 3 or indices.max() >= len(vertices) or not np.isfinite(vertices).all():
+                raise ValueError("The native GLB has invalid triangle geometry.")
+            positions.append(vertices)
+            triangles.append(indices.astype(np.int64).reshape(-1, 3) + vertex_offset)
+            vertex_offset += len(vertices)
+        if not triangles:
             raise ValueError("The native GLB has no valid triangle mesh.")
         if atlas:
             pbr = data["materials"][primitives[0]["material"]]["pbrMetallicRoughness"]
@@ -62,7 +123,8 @@ def mesh_report(path, atlas):
                     if map_image.format != "PNG" or map_image.size != (atlas, atlas):
                         raise ValueError("A native PBR map did not match the requested atlas size.")
                     map_image.verify()
-    return {"number_of_faces": triangle_indices // 3}
+    faces = np.concatenate(triangles)
+    return {"number_of_faces": len(faces), "mesh_topology": topology_report(np.concatenate(positions), faces)}
 
 
 def execute(record, folder):
@@ -101,7 +163,7 @@ def execute(record, folder):
             if child.returncode:
                 # Keep the native CLI's diagnostic at the end of the guarded log.
                 return child.returncode
-        write_json(progress, {"fraction": .92, "description": "Validate native GLB and material maps"})
+        write_json(progress, {"fraction": .92, "description": "Check native mesh topology and material maps"})
         report = mesh_report(folder / "asset.glb", record["atlas"])
         report.update(time_seconds=monotonic() - started, peak_sampled_pci_vram_mib=peak // MIB,
                       worker_ram_peak_mib=int((scope / "memory.peak").read_text()) // MIB)

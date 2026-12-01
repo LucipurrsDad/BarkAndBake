@@ -1,6 +1,6 @@
 # Public source status
 
-**Build stage:** Model Lab is published and available locally on port 7872 with separate saves and settings.
+**Build stage:** Published base Model Lab plus a local-only 4K native preset trial. Wait for user testing before publishing the trial.
 
 ## Completed
 
@@ -49,11 +49,15 @@
 - Removed the native alpha gate and let the workspace defer to automatic
   removal when the green key cannot form a matte. Verified an opaque sample
   through BiRefNet, TRELLIS.2 geometry export, and guarded worker reclamation.
+- Set both native presets to 1024 geometry and PBR field with 4096 PNG atlases.
+  Added a topology check for each native GLB that merges UV seams for analysis
+  without editing the result. Passed 25 CPU tests and checked earlier raw and
+  baked GLBs.
 
 ## Next
 
-- Compare results across more references and assess lettering, fine geometry,
-  and resource peaks before recommending any alternative for production.
+- Test the 4K native presets locally on more references. Compare open edges,
+  non-manifold edges, geometry fidelity and resource peaks before publication.
 - Validate landmark or ray-driven correction on additional real assets with independent views before considering production integration.
 - Broaden frontend preview testing to more ROCm configurations. Any future
   integrated backend distribution needs a separate license and asset review.

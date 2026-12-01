@@ -29,12 +29,12 @@ class NativeProfile:
 
 PROFILES = {
     "native:pixal3d": NativeProfile(
-        "Pixal3D · ROCm (experimental)", "pixal3d", 1024, 2048, 8192, 9216,
+        "Pixal3D · ROCm (experimental)", "pixal3d", 1024, 4096, 8192, 9216,
         ("pixal3d_naf.gguf", "pixal3d_ss_flow.gguf", "pixal3d_shape_flow_512.gguf",
          "pixal3d_shape_flow_1024.gguf"), "pixal3d_tex_flow_1024.gguf"),
     "native:trellis2": NativeProfile(
-        "TRELLIS.2 · ROCm (experimental)", "trellis", 512, 1024, 6144, 8192,
-        ("ss_flow.gguf", "shape_flow_512.gguf"), "tex_flow_512.gguf"),
+        "TRELLIS.2 · ROCm (experimental)", "trellis", 1024, 4096, 8192, 9216,
+        ("ss_flow.gguf", "shape_flow_512.gguf", "shape_flow_1024.gguf"), "tex_flow_1024.gguf"),
 }
 SHARED = ("dinov3.gguf", "ss_dec.gguf", "shape_dec.gguf")
 STEPS = 12

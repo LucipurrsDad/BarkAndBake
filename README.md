@@ -18,15 +18,15 @@ The Linux community gets a better inference pipeline because one developer refus
 
 ## Model Lab: four backend choices
 
-The opt-in **Backend** menu keeps **Hunyuan3D 2.1** as the default 4K PBR workflow. Three alternatives completed textured generation on a Radeon RX 9070 XT (16 GB VRAM):
+The opt-in **Backend** menu keeps **Hunyuan3D 2.1** as the default 4K PBR workflow. Three alternatives completed initial textured runs on a Radeon RX 9070 XT (16 GB VRAM):
 
 | Backend | Texture workflow | First test observations |
 | --- | --- | --- |
 | **Hunyuan3D-2mini** | Standard single-view Mini for geometry, with the existing Hunyuan 2.1 4K paint stage | The facial geometry looked promising; lettering still came out poorly. |
-| **Pixal3D Q8** · experimental | Native ROCm, 1024 geometry and PBR field, 2048 atlas | Ran on the first try; the result was a poor match for the sample robot. |
-| **TRELLIS.2 Q8** · experimental | Native ROCm, 512 geometry and PBR field, 1024 atlas | Completed, but the sample robot came out looking like a mailbox. |
+| **Pixal3D Q8** · experimental | Native ROCm, 1024 geometry and PBR field, 4K atlas in the current trial | Ran on the first try; the result was a poor match for the sample robot. |
+| **TRELLIS.2 Q8** · experimental | Native ROCm, 1024 geometry and PBR field, 4K atlas in the current trial | The earlier 512 preset completed, but the sample robot came out looking like a mailbox. |
 
-These are initial observations, and the best backend may vary with the reference. The native options use their own PNG-backed PBR GLB exports and share the same one-job-at-a-time inference guard as Hunyuan. They keep a supplied alpha matte or automatically remove the background from an opaque reference. Add the optional BiRefNet weights for neural background removal; the native runtime can also use its built-in white-background threshold.
+These are initial observations, and the best backend may vary with the reference. The native options use their own PNG-backed PBR GLB exports and share the same one-job-at-a-time inference guard as Hunyuan. **Statistics** reports boundary and non-manifold edges after accounting for UV seams. Native engines keep a supplied alpha matte or remove the background from an opaque reference using optional BiRefNet weights or a built-in white-background threshold.
 
 **Bring your own weights.** Run `python3 -m scripts.setup_model_library --init` to create the local `models/` layout. The [Model Lab guide](docs/model-lab.md) lists the pinned downloads, checksum verification, compatible runtimes, and launch command. The Model Lab launcher opens a separate app at <http://127.0.0.1:7872> with its own saved assets and settings.
 
