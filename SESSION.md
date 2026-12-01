@@ -89,6 +89,8 @@
 - Added VRAM admission numbers and Linux per-app estimates to native startup
   errors after an otherwise viable run was blocked by open Blender viewports.
   Passed all 30 CPU tests.
+- Updated the README to lead with the local bring-your-own-model workflow,
+  with setup links, supported backends, and the upload-to-export steps.
 
 ## Next
 

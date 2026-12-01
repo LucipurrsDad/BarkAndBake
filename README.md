@@ -1,6 +1,10 @@
 # Bark & Bake
 
-This repository contains the **independently authored Bark & Bake Gradio frontend preview**, CPU-only reference preparation, supervision utilities, and reconstruction research for Hunyuan 3D 2.1. It does **not** bundle the Tencent-derived inference backend or model weights. The preparation CLI and frontend can start without Torch, ROCm, or model downloads; generation requires a separately installed, compatible Bark & Bake worker.
+**Drop in a picture. Hit Generate. Spin the result.**
+
+Bark & Bake is a **local, bring-your-own-model image-to-3D workspace** for AMD GPUs on Linux with ROCm. Run TRELLIS.2, Pixal3D, or Hunyuan3D from the same interface to generate, preview, and export textured meshes with **4K PBR textures**. Once the compatible runtimes and model weights are installed, switching models is a menu choice.
+
+[Set up Model Lab](docs/model-lab.md#put-your-weights-in-models) · [Try the frontend without models](#try-the-preview)
 
 ## Dedicated to the Creation of Assman
 
@@ -16,27 +20,30 @@ The Linux community gets a better inference pipeline because one developer refus
 
 **Assman** is the official demonstration: generated with Hunyuan3D and finished with additional agent-assisted Blender refinement. The shag eyebrows, torn spandex, trim, and final material assignments include authored work. The final model is not a raw model output. The [original demo archive](https://github.com/LucipurrsDad/BarkAndBake/releases/tag/v0.001) contains the GLB, Blender source, comparison image, and Unreal import guide under `demo/assman/`, plus the interactive viewer under `demo/viewer/`.
 
-## Model Lab: four backend choices
+## Model Lab: generate, preview, export
 
-Model Lab selects **TRELLIS.2 Q8** by default when the native runtime is configured, with **Hunyuan3D 2.1** second in the **Backend** menu. The three added backends completed initial textured runs on a Radeon RX 9070 XT (16 GB VRAM):
+1. **Upload a reference.** A regular still or a transparent PNG works. The native backends preserve usable alpha or remove the background automatically.
+2. **Click Generate textured.** Use the default **TRELLIS.2** when configured, or pick another **Backend**. For a mesh without a texture bake, choose **Generate shape**.
+3. **Inspect and download.** Rotate the result in **Appearance** and download the **Original textured GLB**. Completed assets are saved locally and can be reopened from **Saved assets**.
 
-| Backend | Texture workflow | First test observations |
-| --- | --- | --- |
-| **Hunyuan3D-2mini** | Standard single-view Mini for geometry, with the existing Hunyuan 2.1 4K paint stage | The facial geometry looked promising; lettering still came out poorly. |
-| **Pixal3D Q8** · experimental | Native ROCm, 1024 geometry and PBR field, 4K atlas in the current trial | Ran on the first try; the result was a poor match for the sample robot. |
-| **TRELLIS.2 Q8** · experimental | Native ROCm, 1024 geometry and PBR field, 4K atlas; automatic Blender-checked closed geometry | The earlier 512 preset completed, but the sample robot came out looking like a mailbox. |
+| Backend | Generation workflow |
+| --- | --- |
+| **TRELLIS.2 Q8** · experimental | Native ROCm shape and PBR bake. Choose 12, 16, or 20 sampling steps for textured jobs. |
+| **Hunyuan3D 2.1** | Hunyuan shape and 4K PBR paint via the compatible ROCm worker. |
+| **Hunyuan3D-2mini** | Mini geometry with the Hunyuan3D 2.1 paint stage. |
+| **Pixal3D Q8** · experimental | Native ROCm shape and PBR bake with 1024 geometry and material sampling and a 4K atlas, like TRELLIS.2. |
 
-These are initial observations, and the best backend may vary with the reference. The native options use their own PNG-backed PBR GLB exports and share the same one-job-at-a-time inference guard as Hunyuan. **Statistics** reports boundary and non-manifold edges after accounting for UV seams. Native engines keep a supplied alpha matte or remove the background from an opaque reference using optional BiRefNet weights or a built-in white-background threshold.
+- **Follow the job:** Native runs show live stages and sampler steps. You can cancel your own job and get a desktop notification when generation finishes.
+- **See what is using memory:** The worker checks available RAM and VRAM before inference. When an otherwise viable native job is blocked by occupied VRAM, the error shows the shortfall and the largest GPU users Linux can identify.
+- **Get a separate closed mesh from TRELLIS.2:** With Blender installed, an automatic finishing pass publishes a geometry-only GLB under **Geometry** when validation passes. The native 4K bake stays under **Appearance**. See **Statistics** for the geometry checks and finishing status.
 
-**TRELLIS.2 closed geometry:** If Blender is installed, TRELLIS.2 automatically voxel-remeshes and validates a geometry-only GLB. Download it from **Geometry**; in a textured job, the original 4K bake stays under **Appearance**. A failed or skipped repair keeps the native result, with the status under **Statistics → `geometry_finish`**.
+**Bring your own weights and runtimes.** The [Model Lab guide](docs/model-lab.md) covers pinned downloads, checksums, and how to launch the app at <http://127.0.0.1:7872>. The current native setup uses the pinned ROCm `trellis-cli` alongside the compatible Hunyuan worker. The frontend ships without model weights or inference runtimes; see the [model and runtime notices](docs/application-licenses.md#separately-installed-models-and-runtimes).
 
-**Bring your own weights.** Run `python3 -m scripts.setup_model_library --init` to create the local `models/` layout. The [Model Lab guide](docs/model-lab.md) lists the pinned downloads, checksum verification, compatible runtimes, and launch command. See [model and runtime notices](docs/application-licenses.md#separately-installed-models-and-runtimes) for the terms that accompany those downloads. The Model Lab launcher opens a separate app at <http://127.0.0.1:7872> with its own saved assets and settings.
-
-**Finished results and desktop notices:** Ray-evidence downloads no longer break the browser preview of a completed save. Saved assets reopen with their evidence, including bakes where a single original textured GLB was renamed. Generation notices were confirmed to remain in KDE Plasma history after the popup fades.
+All four choices completed textured runs on a **Radeon RX 9070 XT with 16 GB VRAM**. See the [Model Lab testing notes](docs/model-lab.md#first-local-trials) for the tested settings and results.
 
 ## Independent application preview
 
-This repository includes a modular, independently authored Gradio frontend that starts without inference models and connects to a separately installed **Bark & Bake-compatible** Hunyuan ROCm worker through its version-1 worker protocol. An unmodified upstream Tencent checkout is **not** sufficient. The frontend has been **published to GitHub `main` but has not replaced the existing installed desktop launcher**.
+The independently authored Gradio frontend also runs without Torch, ROCm, or model weights for reference preparation and saved-asset inspection. The earlier Hunyuan3D validation used a separately installed **Bark & Bake-compatible** ROCm worker through its version-1 protocol. Generation through that adapter requires the compatible worker described in the [installation guide](docs/application-install.md).
 
 On the tested ROCm setup, **all 3 paired end-to-end production runs (6 total)** matched exactly on prepared RGB/alpha, initial shape and paint latent hashes, raw and painted geometry, UVs, decoded material maps/masks, and resolved texture coverage. **All 12 matched Blender comparison views were pixel-identical.** This validates frontend equivalence for the three tested configurations, **not** every optional experimental capability or every input.
 
@@ -48,7 +55,7 @@ python3.11 -m venv .venv
 .venv/bin/python -m bark_and_bake
 ```
 
-Open <http://127.0.0.1:7862>. Without a compatible backend, reference preparation and saved-file inspection work, but generation-dependent controls remain disabled. For inference, supply the existing worker paths as described in [installation and rollback](docs/application-install.md); the public repository does not install or replace the backend. See [architecture](docs/application-architecture.md), [backend interface](docs/backend-interface.md), [A/B validation](docs/application-validation.md), and [licenses](docs/application-licenses.md). **The installed production app and launcher remain unchanged.**
+Open <http://127.0.0.1:7862>. Generation controls are disabled in this model-free preview. For multi-model generation, use the [Model Lab setup](docs/model-lab.md#put-your-weights-in-models). For implementation details, see [architecture](docs/application-architecture.md), [backend interface](docs/backend-interface.md), [A/B validation](docs/application-validation.md), and [licenses](docs/application-licenses.md).
 
 ### Verified A/B texture coverage (November 30, 2026)
 
@@ -68,18 +75,17 @@ All six exports contained lossless **4096 × 4096** textures and reimported in B
 
 ## How to use the tool
 
-1. **Prepare a still.** Use one complete subject on a reviewed straight-alpha PNG or an even `#00FF00` screen. Keep toes, ears, tails, and accessory tips in frame.
-2. **Make the upload PNG.** From this repository, install the three dependencies in an isolated environment and run the helper. Use a new output filename.
+Most references can go straight into Model Lab. For more control over the cutout, use a reviewed straight-alpha PNG or run **Prepare alpha / green key** on an even `#00FF00` background. Keep the whole subject in frame, including small parts and accessory tips.
 
-   ```sh
-   python3 -m venv .venv
-   .venv/bin/python -m pip install numpy Pillow scipy
-   .venv/bin/python -m scripts.prepare_reference_key source.png clean-reference.png
-   ```
+The optional CPU-only command-line helper does the same exact green key or preserves an existing matte:
 
-3. **Generate and inspect.** Upload `clean-reference.png` to your installed Hunyuan 3D 2.1 application. If the app offers background removal, leave it off for reviewed alpha. Inspect the raw mesh from front, side, and rear before painting, and compare seeds if a part or silhouette is uncertain.
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install numpy Pillow scipy
+.venv/bin/python -m scripts.prepare_reference_key source.png clean-reference.png
+```
 
-The command-line helper only keys a known green screen or preserves an existing matte. In the workspace, upload an ordinary still and generate directly, or use **Prepare alpha / green key**. If the key cannot make a usable matte, the workspace passes the image on for automatic background removal during generation.
+Upload `clean-reference.png` and inspect the result from multiple angles. If the in-app green key cannot make a usable matte, the workspace passes the image on for automatic background removal during generation.
 
 ## Reference images for Hunyuan 3D 2.1
 
