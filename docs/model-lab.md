@@ -20,6 +20,8 @@ The two native menu entries request 1024 geometry and a 1024 PBR field with a **
 
 For each new native export, **Statistics → `mesh_topology`** reports open boundary edges, non-manifold edges, winding conflicts, collapsed or duplicate triangles, and whether the edge test passed. The check uses exact 3D positions so UV splits do not count as holes. It does not edit the asset or check for self-intersections or printability. **Generate shape** and **Generate textured** can differ: the native textured path runs an additional remesh before baking.
 
+Both 4K textured exports completed on the built-in robot at seed 1234. Both had zero boundary edges, but neither passed the watertight edge test: TRELLIS.2 had 292 non-manifold edges and Pixal3D had 1,954. Both contained duplicate triangles. These results apply to that reference and seed.
+
 ## Put your weights in `models/`
 
 The repo provides the frontend and setup scripts. Obtain all weights and runtimes separately. Initialize the local layout:

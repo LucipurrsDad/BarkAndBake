@@ -53,6 +53,9 @@
   Added a topology check for each native GLB that merges UV seams for analysis
   without editing the result. Passed 25 CPU tests and checked earlier raw and
   baked GLBs.
+- Verified both 4K textured exports and worker reclamation on the built-in
+  robot. Neither passed the watertight edge test: both had zero boundary
+  edges, but TRELLIS.2 had 292 non-manifold edges and Pixal3D had 1,954.
 
 ## Next
 
