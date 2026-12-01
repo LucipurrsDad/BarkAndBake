@@ -26,7 +26,7 @@ The opt-in **Backend** menu keeps **Hunyuan3D 2.1** as the default 4K PBR workfl
 | **Pixal3D Q8** · experimental | Native ROCm, 1024 geometry and PBR field, 2048 atlas | Ran on the first try; the result was a poor match for the sample robot. |
 | **TRELLIS.2 Q8** · experimental | Native ROCm, 512 geometry and PBR field, 1024 atlas | Completed, but the sample robot came out looking like a mailbox. |
 
-These are initial observations, and the best backend may vary with the reference. The native options use their own PNG-backed PBR GLB exports. They require a reviewed transparent reference and share the same one-job-at-a-time inference guard as Hunyuan.
+These are initial observations, and the best backend may vary with the reference. The native options use their own PNG-backed PBR GLB exports and share the same one-job-at-a-time inference guard as Hunyuan. They keep a supplied alpha matte or automatically remove the background from an opaque reference. Add the optional BiRefNet weights for neural background removal; the native runtime can also use its built-in white-background threshold.
 
 **Bring your own weights.** Run `python3 -m scripts.setup_model_library --init` to create the local `models/` layout. The [Model Lab guide](docs/model-lab.md) lists the pinned downloads, checksum verification, compatible runtimes, and launch command. The Model Lab launcher opens a separate app at <http://127.0.0.1:7872> with its own saved assets and settings.
 
@@ -77,7 +77,7 @@ All six exports contained lossless **4096 × 4096** textures and reimported in B
 
 3. **Generate and inspect.** Upload `clean-reference.png` to your installed Hunyuan 3D 2.1 application. If the app offers background removal, leave it off for reviewed alpha. Inspect the raw mesh from front, side, and rear before painting, and compare seeds if a part or silhouette is uncertain.
 
-The helper reports an error rather than guessing a subject from an ordinary photograph or collage. In those cases, create and review an alpha matte before upload.
+The command-line helper only keys a known green screen or preserves an existing matte. In the workspace, upload an ordinary still and generate directly, or use **Prepare alpha / green key**. If the key cannot make a usable matte, the workspace passes the image on for automatic background removal during generation.
 
 ## Reference images for Hunyuan 3D 2.1
 

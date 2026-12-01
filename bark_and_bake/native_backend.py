@@ -41,6 +41,14 @@ STEPS = 12
 MAX_TOKENS = 12288
 
 
+def is_gguf(path: Path) -> bool:
+    try:
+        with path.open("rb") as weights:
+            return weights.read(4) == b"GGUF"
+    except OSError:
+        return False
+
+
 class NativeWorker:
     name = "trellis.cpp · ROCm"
     capabilities = Capabilities(frozenset({Operation.SHAPE, Operation.TEXTURED}))
@@ -55,20 +63,16 @@ class NativeWorker:
             raise BackendError("The separately installed ROCm trellis-cli executable is missing.")
         required = SHARED + profile.required + ((profile.paint, "tex_dec.gguf") if textured else ())
         for name in required:
-            try:
-                with (self.models / name).open("rb") as weights:
-                    if weights.read(4) == b"GGUF":
-                        continue
-            except OSError:
-                pass
-            raise BackendError(f"Missing or invalid {name}. See the native model library setup.")
+            if not is_gguf(self.models / name):
+                raise BackendError(f"Missing or invalid {name}. See the native model library setup.")
 
-    def _command(self, profile, seed, folder, textured):
+    def _command(self, profile, seed, folder, textured, background):
         args = [str(self.executable), str(folder / "reference.png"), str(folder / "asset.glb"),
                 "--models", str(self.models), "--model", profile.family, "--backend", "ROCm",
                 "--gpu", "0", "--require-gpu", "--sched", "off", "--threads", "4",
                 "--seed", str(seed), "--steps", str(STEPS), "--res", str(profile.resolution),
-                "--max-tokens", str(MAX_TOKENS)]
+                "--max-tokens", str(MAX_TOKENS),
+                "--bg-removal", "birefnet" if background == "birefnet" else "threshold"]
         if textured:
             args += ["--tex-res", str(profile.resolution), "--atlas", str(profile.atlas), "--webp", "off"]
         else:
@@ -82,12 +86,16 @@ class NativeWorker:
         self.capabilities.require(request)
         request.validate()
         if request.image is None:
-            raise BackendError("Use a reviewed, transparent reference for this native model.")
+            raise BackendError("Upload a reference image for this native model.")
         check_image(request.image)
         image = request.image.convert("RGBA")
         low, high = image.getchannel("A").getextrema()
-        if low == 255 or high == 0:
-            raise BackendError("This native model needs a reference with foreground and transparent background.")
+        if high == 0:
+            image = image.convert("RGB")  # Let the engine retry from the underlying colors.
+        if low < 250 and high > 0:  # The pinned CLI checks for alpha below 250.
+            background = "input-alpha"
+        else:
+            background = "birefnet" if is_gguf(self.models / "birefnet.gguf") else "threshold"
         textured = request.operation == Operation.TEXTURED
         self._check_installation(profile, textured)
         seed = secrets.randbelow(10_000_001) if request.shape.randomize else int(request.shape.seed)
@@ -96,7 +104,7 @@ class NativeWorker:
             image.save(folder / "reference.png", format="PNG")
             record = folder / "native.json"
             write_json(record, {
-                "command": self._command(profile, seed, folder, textured),
+                "command": self._command(profile, seed, folder, textured, background),
                 "gpu_working_mib": profile.texture_vram_mib if textured else profile.shape_vram_mib,
                 "host_working_mib": 12 * 1024,
                 "atlas": profile.atlas if textured else None,
@@ -111,7 +119,7 @@ class NativeWorker:
                 "model": profile.name,
                 "params": {"geometry_resolution": profile.resolution, "steps": STEPS, "max_tokens": MAX_TOKENS,
                            "texture_field_resolution": profile.resolution if textured else None,
-                           "atlas_size": profile.atlas if textured else None},
+                           "atlas_size": profile.atlas if textured else None, "background_removal": background},
                 **result[0],
             }
             root = self.jobs.storage.root

@@ -6,6 +6,7 @@ from pathlib import Path
 from time import monotonic
 
 import gradio as gr
+from PIL import ImageOps
 
 from bark_and_bake.controller import Session, SessionController
 from bark_and_bake.model_library import ModelLibrary
@@ -17,6 +18,7 @@ from bark_and_bake.notifications import notify_generation
 from bark_and_bake.reference import example_reference, key_image
 from hy3dpaint.host_memory import MIB, desktop_reserve, estimate_stages, host_sample
 from hy3dpaint.residency import status
+from scripts.prepare_reference_key import MatteUnavailable
 
 
 class MainWindow:
@@ -119,6 +121,9 @@ class MainWindow:
     def _prepare(image):
         try:
             return key_image(image), False, "Reviewed alpha · ready for generation."
+        except MatteUnavailable:
+            return (ImageOps.exif_transpose(image).convert("RGB"), True,
+                    "Ready for generation · background removal runs automatically.")
         except (ValueError, OSError) as error:
             raise gr.Error(str(error)) from error
 
@@ -195,7 +200,7 @@ class MainWindow:
                         prompt = gr.Textbox(label="Text reference", visible=cap.text_reference)
                         key = gr.Button("Prepare alpha / green key", size="sm", visible=not cap.multi_view)
                         example = gr.Button("Load original sample", size="sm", visible=not cap.multi_view)
-                        advice = gr.Markdown("Upload a still or choose a reviewed, straight-alpha PNG.")
+                        advice = gr.Markdown("Upload a still. A straight-alpha PNG is optional.")
                     name = gr.Textbox(label="Asset name", placeholder="Name this generation")
                     with gr.Row():
                         shape_btn = gr.Button("Generate shape", interactive=Operation.SHAPE in cap.operations)
@@ -293,7 +298,7 @@ class MainWindow:
                     profile = self.native_choices.get(selected)
                     if profile:
                         detail = (f"Experimental · {profile.resolution} shape/PBR field, {profile.atlas} atlas. "
-                                  "Supply a reviewed transparent reference. Seed controls apply; "
+                                  "Uses provided alpha or removes the background during generation. Seed controls apply; "
                                   "native settings are fixed for the first fit tests.")
                     else:
                         detail = "Hunyuan shape and the configured 4K PBR paint worker."

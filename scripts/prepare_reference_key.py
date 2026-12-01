@@ -10,6 +10,10 @@ from PIL import Image, ImageOps
 from scipy.ndimage import binary_dilation, binary_propagation, distance_transform_edt
 
 
+class MatteUnavailable(ValueError):
+    """The image cannot be safely keyed with the exact green-screen recipe."""
+
+
 def key_alpha(rgb):
     red, green, blue = rgb.astype(np.int16).transpose(2, 0, 1)
     delta = green - np.maximum(red, blue)
@@ -18,10 +22,10 @@ def key_alpha(rgb):
     seed[[0, -1], :] = strong[[0, -1], :]
     seed[:, [0, -1]] = strong[:, [0, -1]]
     if not seed.any():
-        raise ValueError("No strong green on the image border; keep a reviewed alpha instead.")
+        raise MatteUnavailable("No strong green on the image border; keep a reviewed alpha instead.")
     core = binary_propagation(seed, mask=strong)
     if core.mean() < .03:
-        raise ValueError("Too little border-connected backing for the specified green key.")
+        raise MatteUnavailable("Too little border-connected backing for the specified green key.")
     weak = (green >= 115) & (delta > 22) & (red < 155) & (blue < 155)
     fringe = binary_dilation(core, iterations=2) & weak & ~core
     alpha = np.full(rgb.shape[:2], 255, dtype=np.uint8)
@@ -36,12 +40,12 @@ def prepare(image):
     if rgba[:, :, 3].min() < 255:
         # Native alpha owns the matte; chroma is not evidence for replacing it.
         if not np.any(rgba[:, :, 3] >= 128):
-            raise ValueError("Native alpha contains no opaque subject.")
+            raise MatteUnavailable("Native alpha contains no opaque subject.")
         return Image.fromarray(rgba)
     rgb = rgba[:, :, :3]
     alpha = key_alpha(rgb)
     if not np.any(alpha >= 128):
-        raise ValueError("The key removed the complete frame.")
+        raise MatteUnavailable("The key removed the complete frame.")
     # Limit spill suppression to partially keyed pixels; protect opaque color.
     a = alpha.astype(float) / 255
     maximum = np.maximum(rgb[..., 0], rgb[..., 2])

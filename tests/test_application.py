@@ -165,6 +165,21 @@ class ApplicationTests(unittest.TestCase):
         with Image.open(self.root / "art/chihuahua-angry.gif") as animation:
             self.assertGreater(animation.n_frames, 4)
 
+    def test_prepare_reference_defers_to_automatic_removal_when_key_cannot_find_matte(self):
+        color = (114, 78, 29)
+        for image in (Image.new("RGB", (16, 16), color), Image.new("RGBA", (16, 16), (*color, 0)),
+                      Image.new("RGB", (16, 16), (0, 255, 0))):
+            with self.subTest(mode=image.mode, pixel=image.getpixel((0, 0))):
+                prepared, remove_background, advice = MainWindow._prepare(image)
+                self.assertTrue(remove_background)
+                self.assertEqual(prepared.tobytes(), image.convert("RGB").tobytes())
+                self.assertIn("automatically", advice)
+        matted = Image.new("RGBA", (16, 16), (*color, 0))
+        matted.putpixel((8, 8), (*color, 255))
+        prepared, remove_background, _ = MainWindow._prepare(matted)
+        self.assertFalse(remove_background)
+        self.assertEqual(prepared.tobytes(), matted.tobytes())
+
     def test_http_file_route_serves_gradio_cache_only(self):
         application = Application(self.storage.root, self.root / "state", None)
         cache = self.root / "gradio"
@@ -345,15 +360,53 @@ class ApplicationTests(unittest.TestCase):
         native = NativeWorker(self.root / "trellis-cli", self.root / "models",
                               GuardedJobs(self.storage, self.root / "jobs"))
         profile = PROFILES["native:pixal3d"]
-        args = native._command(profile, 1234, self.root, True)
+        args = native._command(profile, 1234, self.root, True, "input-alpha")
         for flag, value in (("--backend", "ROCm"), ("--sched", "off"), ("--seed", "1234"),
                             ("--tex-res", "1024"), ("--atlas", "2048"), ("--webp", "off")):
             self.assertEqual(args[args.index(flag) + 1], value)
         self.assertIn("--require-gpu", args)
-        self.assertIn("--no-texture", native._command(profile, 1234, self.root, False))
-        with self.assertRaisesRegex(BackendError, "transparent background"):
-            native.run(replace(self.request, backend="native:pixal3d", image=Image.new("RGB", (8, 8))),
-                       Event(), lambda *_: None)
+        self.assertIn("--no-texture", native._command(profile, 1234, self.root, False, "threshold"))
+
+    def test_native_jobs_preserve_real_alpha_and_automatically_matte_opaque_references(self):
+        jobs = GuardedJobs(self.storage, self.root / "jobs")
+        models = self.root / "models"
+        models.mkdir()
+        native = NativeWorker(self.root / "trellis-cli", models, jobs)
+        matted = Image.new("RGBA", (16, 16), (45, 80, 123, 0))
+        matted.putpixel((8, 8), (45, 80, 123, 255))
+        opaque = matted.convert("RGB")
+        transparent = Image.new("RGBA", (16, 16), (45, 80, 123, 0))
+        cases = (
+            (opaque, None, "threshold", "RGBA"),
+            (opaque, b"invalid", "threshold", "RGBA"),
+            (opaque, b"GGUF", "birefnet", "RGBA"),
+            (matted, b"GGUF", "input-alpha", "RGBA"),
+            (transparent, b"GGUF", "birefnet", "RGB"),
+        )
+        for index, (image, weights, background, staged_mode) in enumerate(cases):
+            with self.subTest(background=background, staged_mode=staged_mode):
+                if weights is not None:
+                    (models / "birefnet.gguf").write_bytes(weights)
+                folder = jobs.queue_root / f"job-{index}"
+                folder.mkdir()
+
+                def complete(_cancel, _progress, prepare, finish):
+                    prepare(folder)
+                    (folder / "asset.glb").touch()
+                    return finish(folder, [{}])
+
+                request = replace(self.request, backend="native:trellis2", image=image)
+                with (patch.object(native, "_check_installation"),
+                      patch.object(jobs, "run", side_effect=complete),
+                      patch("bark_and_bake.native_backend.supervised")):
+                    result = native.run(request, Event(), lambda *_: None)
+                self.assertEqual(result.report["params"]["background_removal"], background)
+                command = read_record(folder / "native.json", 8192)["command"]
+                flag = command[command.index("--bg-removal") + 1]
+                self.assertEqual(flag, "birefnet" if background == "birefnet" else "threshold")
+                with Image.open(folder / "reference.png") as staged:
+                    self.assertEqual(staged.mode, staged_mode)
+                    self.assertEqual(staged.tobytes(), image.convert(staged_mode).tobytes())
 
     def test_native_vram_preflight_starts_no_engine_when_headroom_is_low(self):
         counter = self.root / "mem_info_vram_used"

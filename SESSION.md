@@ -1,6 +1,6 @@
 # Public source status
 
-**Build stage:** Model Lab passed initial local testing and was approved for publication. The experimental launcher uses port 7872 and separate saves and settings.
+**Build stage:** Model Lab is published and available locally on port 7872 with separate saves and settings.
 
 ## Completed
 
@@ -46,6 +46,9 @@
 - Confirmed Mini, Pixal3D and TRELLIS.2 textured runs and KDE notification
   retention in user testing. Recorded first visual observations and the
   native runs' sampled memory in the Model Lab guide.
+- Removed the native alpha gate and let the workspace defer to automatic
+  removal when the green key cannot form a matte. Verified an opaque sample
+  through BiRefNet, TRELLIS.2 geometry export, and guarded worker reclamation.
 
 ## Next
 
