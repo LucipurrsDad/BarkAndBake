@@ -1,6 +1,6 @@
 # Public source status
 
-**Build stage:** Model Lab on port 7872 with 4K native presets and default TRELLIS.2 closed geometry, ready for user stress testing.
+**Build stage:** Model Lab on port 7872 with TRELLIS.2 selected by default, 4K native presets, and automatic TRELLIS.2 closed geometry.
 
 ## Completed
 
@@ -80,12 +80,9 @@
 - Added README and license-inventory credits for the Model Lab runtimes,
   upstream models, and pinned GGUF conversions. Clarified the separate
   DINOv3 terms and documented the source of the installed BiRefNet GGUF.
+- Put TRELLIS.2 first and Hunyuan3D 2.1 second in Model Lab. The Hunyuan-only
+  configuration keeps its existing default. All 29 CPU tests passed.
 
 ## Next
 
-- Stress-test the TRELLIS.2 geometry companion on more references, especially
-  thin parts and long hair. Verify a closed textured output before changing
-  the native PBR bake.
-- Validate landmark or ray-driven correction on additional real assets with independent views before considering production integration.
-- Broaden frontend preview testing to more ROCm configurations. Any future
-  integrated backend distribution needs a separate license and asset review.
+- No further changes planned for this build.

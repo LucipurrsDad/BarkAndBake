@@ -162,8 +162,22 @@ class MainWindow:
     def _model_choices(self):
         mini = "hunyuan3d-2mini/hunyuan3d-dit-v2-mini"
         labels = {"": self.controller.backend.name, mini: "Hunyuan3D-2mini · Hunyuan PBR"}
-        return ([(labels.get(key, label), key) for label, key in self.library.choices()]
-                + [(profile.name, key) for key, profile in self.native_choices.items()])
+        trellis = "native:trellis2"
+        choices = [(self.native_choices[trellis].name, trellis)] if trellis in self.native_choices else []
+        choices.extend((labels.get(key, label), key) for label, key in self.library.choices())
+        choices.extend((profile.name, key) for key, profile in self.native_choices.items() if key != trellis)
+        return choices
+
+    @staticmethod
+    def _backend_detail(profile):
+        if profile is None:
+            return "Hunyuan shape and the configured 4K PBR paint worker."
+        detail = (f"Experimental · {profile.resolution} shape/PBR field, {profile.atlas} atlas. "
+                  "Uses provided alpha or removes the background during generation. "
+                  "See Statistics for open edges and other mesh checks.")
+        if profile.family == "trellis":
+            detail += " Blender adds a separate closed mesh in Geometry when validation passes."
+        return detail
 
     def build(self):
         cap = self.cap
@@ -179,11 +193,15 @@ class MainWindow:
             gr.Markdown(introduction, elem_id="brand")
             if self.library is None:
                 local_model = gr.State()
+                initial_profile = None
             else:
+                choices = self._model_choices()
+                default_model = choices[0][1]
+                initial_profile = self.native_choices.get(default_model)
                 with gr.Row():
-                    local_model = gr.Dropdown(self._model_choices(), value="", label="Backend")
+                    local_model = gr.Dropdown(choices, value=default_model, label="Backend")
                     reload_models = gr.Button("Refresh models", size="sm", scale=0)
-                model_detail = gr.Markdown("Hunyuan shape and the configured 4K PBR paint worker.")
+                model_detail = gr.Markdown(self._backend_detail(initial_profile))
                 with gr.Accordion("Model library", open=False):
                     gr.Textbox(value=str(self.library.root), label="Model library folder", interactive=False)
                     gr.Markdown("Put single-view Hunyuan checkpoint folders (`config.yaml` plus `model.fp16.ckpt`) "
@@ -203,7 +221,8 @@ class MainWindow:
                         with gr.Row(visible=cap.multi_view):
                             front, back, left, right = (self._image(label, height=120)
                                                         for label in ("Front", "Rear", "Left", "Right"))
-                        prompt = gr.Textbox(label="Text reference", visible=cap.text_reference)
+                        prompt = gr.Textbox(label="Text reference",
+                                            visible=initial_profile is None and cap.text_reference)
                         key = gr.Button("Prepare alpha / green key", size="sm", visible=not cap.multi_view)
                         example = gr.Button("Load original sample", size="sm", visible=not cap.multi_view)
                         advice = gr.Markdown("Upload a still. A straight-alpha PNG is optional.")
@@ -221,7 +240,7 @@ class MainWindow:
                         with gr.Row():
                             randomize = gr.Checkbox(True, label="Randomize seed")
                             seed = gr.Slider(0, 10_000_000, 1234, step=1, label="Seed")
-                        with gr.Group() as hunyuan_options:
+                        with gr.Group(visible=initial_profile is None) as hunyuan_options:
                             with gr.Row():
                                 background = gr.Checkbox(True, label="Remove background")
                                 steps = gr.Slider(1, 100, 45, step=1, label="Shape steps")
@@ -302,15 +321,8 @@ class MainWindow:
             if self.library is not None:
                 def show_backend(selected):
                     profile = self.native_choices.get(selected)
-                    if profile:
-                        detail = (f"Experimental · {profile.resolution} shape/PBR field, {profile.atlas} atlas. "
-                                  "Uses provided alpha or removes the background during generation. "
-                                  "See Statistics for open edges and other mesh checks.")
-                        if profile.family == "trellis":
-                            detail += " Blender adds a separate closed mesh in Geometry when validation passes."
-                    else:
-                        detail = "Hunyuan shape and the configured 4K PBR paint worker."
-                    return detail, gr.update(visible=profile is None), gr.update(visible=profile is None and cap.text_reference)
+                    return (self._backend_detail(profile), gr.update(visible=profile is None),
+                            gr.update(visible=profile is None and cap.text_reference))
 
                 local_model.change(show_backend, local_model, [model_detail, hunyuan_options, prompt],
                                    queue=False, api_visibility="private")

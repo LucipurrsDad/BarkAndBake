@@ -338,13 +338,16 @@ class ApplicationTests(unittest.TestCase):
         mini.mkdir(parents=True)
         for name in ("config.yaml", "model.fp16.ckpt"):
             (mini / name).write_text("test")
-        window = MainWindow(self.controller, "test", library=ModelLibrary(root), native_choices=PROFILES)
-        config = window.build().get_config_file()
-        choices = [item["props"] for item in config["components"] if item["type"] == "dropdown"]
-        selector = next(props for props in choices if props["label"] == "Backend")
-        self.assertEqual(selector["value"], "")
-        expected_keys = {"", "hunyuan3d-2mini/hunyuan3d-dit-v2-mini", *PROFILES}
-        self.assertEqual({key for _, key in selector["choices"]}, expected_keys)
+        mini_key = "hunyuan3d-2mini/hunyuan3d-dit-v2-mini"
+        for profiles, expected in ((PROFILES, ["native:trellis2", "", mini_key, "native:pixal3d"]),
+                                   ({}, ["", mini_key])):
+            with self.subTest(native=bool(profiles)):
+                window = MainWindow(self.controller, "test", library=ModelLibrary(root), native_choices=profiles)
+                config = window.build().get_config_file()
+                selector = next(item["props"] for item in config["components"]
+                                if item["type"] == "dropdown" and item["props"]["label"] == "Backend")
+                self.assertEqual(selector["value"], expected[0])
+                self.assertEqual([key for _, key in selector["choices"]], expected)
 
     def test_native_options_route_per_request_and_keep_default(self):
         other = ControllableBackend()

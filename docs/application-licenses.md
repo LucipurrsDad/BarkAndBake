@@ -18,7 +18,7 @@ The Bark & Bake contributors license the independent `bark_and_bake/` applicatio
 
 | Upstream credit | License and notices | Use in Bark & Bake |
 | --- | --- | --- |
-| Tencent — Hunyuan3D 2.1 | [Tencent Hunyuan 3D 2.1 Community License Agreement](https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1/blob/main/LICENSE) and [checkpoint notices](https://huggingface.co/tencent/Hunyuan3D-2.1/tree/main) | Default shape and 4K paint via a separately installed ROCm worker. The worker and its components retain their own notices. |
+| Tencent — Hunyuan3D 2.1 | [Tencent Hunyuan 3D 2.1 Community License Agreement](https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1/blob/main/LICENSE) and [checkpoint notices](https://huggingface.co/tencent/Hunyuan3D-2.1/tree/main) | Hunyuan shape and 4K paint via a separately installed ROCm worker. The worker and its components retain their own notices. |
 | TwelveNights (Eddie Zhou) — Hunyuan3D 2.1 ROCm port | [Upstream port and notices](https://github.com/TwelveNights/Hunyuan3D-2.1-rocm/tree/ad0d862e0e36726deba4f377f4c588a261de9707) | The separately installed Hunyuan worker builds on this port; Tencent’s terms continue to apply to its Hunyuan-derived components. |
 | Tencent — Hunyuan3D-2mini | [Mini checkpoint license and NOTICE](https://huggingface.co/tencent/Hunyuan3D-2mini/tree/f90a0f7df7d5e6f71109cf333f6a95a0ae3194a6) | Optional single-view shape weights. |
 | Microsoft Research — TRELLIS.2 | [MIT code license](https://github.com/microsoft/TRELLIS.2/blob/main/LICENSE) and [MIT model card](https://huggingface.co/microsoft/TRELLIS.2-4B#license) | Native TRELLIS.2 geometry and materials; its shared decoders also serve Pixal3D. |

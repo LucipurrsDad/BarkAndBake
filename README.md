@@ -18,7 +18,7 @@ The Linux community gets a better inference pipeline because one developer refus
 
 ## Model Lab: four backend choices
 
-The opt-in **Backend** menu keeps **Hunyuan3D 2.1** as the default 4K PBR workflow. Three alternatives completed initial textured runs on a Radeon RX 9070 XT (16 GB VRAM):
+Model Lab selects **TRELLIS.2 Q8** by default when the native runtime is configured, with **Hunyuan3D 2.1** second in the **Backend** menu. The three added backends completed initial textured runs on a Radeon RX 9070 XT (16 GB VRAM):
 
 | Backend | Texture workflow | First test observations |
 | --- | --- | --- |

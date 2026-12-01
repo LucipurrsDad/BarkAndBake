@@ -1,6 +1,6 @@
 # Local model library and evaluation plan
 
-**Separate experimental app.** The Model Lab adds Hunyuan3D-2mini, Pixal3D, and TRELLIS.2 to the **Backend** menu alongside the configured Hunyuan3D 2.1 worker. None of the new options is a production replacement yet. The comparison target is single-still or straight-alpha input, editable lossless PBR, sensible geometry, validated GLB/Blender/Unreal handoffs, and guarded operation on a Radeon RX 9070 XT (16 GB) with 64 GB system RAM.
+**Separate experimental app.** With the native runtime configured, Model Lab opens with **TRELLIS.2** selected and **Hunyuan3D 2.1** second in the **Backend** menu, followed by local checkpoints such as Hunyuan3D-2mini and then Pixal3D. Without the native runtime, Model Lab starts with the configured Hunyuan worker. The comparison target is single-still or straight-alpha input, editable lossless PBR, sensible geometry, validated GLB/Blender/Unreal handoffs, and guarded operation on a Radeon RX 9070 XT (16 GB) with 64 GB system RAM.
 
 ## First local trials
 
