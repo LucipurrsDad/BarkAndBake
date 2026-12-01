@@ -28,7 +28,7 @@ Native progress is based on the CLI's actual stages and sampler steps, including
 
 ## Put your weights in `models/`
 
-The repo provides the frontend and setup scripts. Obtain all weights and runtimes separately. Initialize the local layout:
+The repo provides the frontend and setup scripts. Obtain all weights and runtimes separately; see the [attribution and license inventory](application-licenses.md#separately-installed-models-and-runtimes). Initialize the local layout:
 
 ```sh
 python3 -m scripts.setup_model_library --init

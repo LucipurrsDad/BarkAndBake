@@ -77,6 +77,9 @@
   sampler steps for both native engines. Verified 1024 cascade log replay and
   observed live shape, PBR, UV and Blender progress in a guarded TRELLIS.2
   smoke run.
+- Added README and license-inventory credits for the Model Lab runtimes,
+  upstream models, and pinned GGUF conversions. Clarified the separate
+  DINOv3 terms and documented the source of the installed BiRefNet GGUF.
 
 ## Next
 

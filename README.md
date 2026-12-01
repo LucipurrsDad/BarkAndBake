@@ -30,7 +30,7 @@ These are initial observations, and the best backend may vary with the reference
 
 **TRELLIS.2 closed geometry:** If Blender is installed, TRELLIS.2 automatically voxel-remeshes and validates a geometry-only GLB. Download it from **Geometry**; in a textured job, the original 4K bake stays under **Appearance**. A failed or skipped repair keeps the native result, with the status under **Statistics → `geometry_finish`**.
 
-**Bring your own weights.** Run `python3 -m scripts.setup_model_library --init` to create the local `models/` layout. The [Model Lab guide](docs/model-lab.md) lists the pinned downloads, checksum verification, compatible runtimes, and launch command. The Model Lab launcher opens a separate app at <http://127.0.0.1:7872> with its own saved assets and settings.
+**Bring your own weights.** Run `python3 -m scripts.setup_model_library --init` to create the local `models/` layout. The [Model Lab guide](docs/model-lab.md) lists the pinned downloads, checksum verification, compatible runtimes, and launch command. See [model and runtime notices](docs/application-licenses.md#separately-installed-models-and-runtimes) for the terms that accompany those downloads. The Model Lab launcher opens a separate app at <http://127.0.0.1:7872> with its own saved assets and settings.
 
 **Finished results and desktop notices:** Ray-evidence downloads no longer break the browser preview of a completed save. Saved assets reopen with their evidence, including bakes where a single original textured GLB was renamed. Generation notices were confirmed to remain in KDE Plasma history after the popup fades.
 
@@ -105,4 +105,11 @@ Local landmark correction reduced known damaged-mesh held-out 3D RMSE by 54.6%, 
 - [Vision-assisted landmark correspondence](docs/landmark-vision.md) and [landmark, ray, and material experiments](docs/landmark-ray-correction.md)
 - [Landmark proposal code](scripts/landmark_vision.py), [analytical ray reconstruction](tools/ray_reconstruction.py), and the [standalone Linux supervisor](docs/supervisor.md)
 
-Upstream context: [Hunyuan3D 2.1 technical report](https://arxiv.org/abs/2506.15442) and [Tencent implementation](https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1). The standalone source with SPDX headers is licensed under [GPL-3.0-only](LICENSES/GPL-3.0-only.txt). This public source tree includes the independent frontend but **not** the separately installed integrated Hunyuan inference backend, weights, legacy Tencent frontend, or private demo/test assets. It does not update the previous release archives or change the installed production launcher.
+## Attribution and licensing
+
+- **Bark & Bake contributors:** The independently authored source is [GPL-3.0-only](LICENSES/GPL-3.0-only.txt), as marked by its SPDX headers. The Assman turntable is part of the historical showcase.
+- **Tencent Hunyuan:** [Hunyuan3D 2.1](https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1) ([technical report](https://arxiv.org/abs/2506.15442)) and [Hunyuan3D-2mini](https://huggingface.co/tencent/Hunyuan3D-2mini) use their respective Tencent Hunyuan community licenses.
+- **Microsoft Research, TencentARC, and Piotr Wilkin:** [TRELLIS.2](https://github.com/microsoft/TRELLIS.2) and [Pixal3D](https://github.com/TencentARC/Pixal3D) release their original code and checkpoints under MIT. The native ROCm adapter uses Wilkin’s [MIT-licensed `trellis.cpp`](https://github.com/pwilkin/trellis.cpp/tree/v0.8.1).
+- **Meta and the BiRefNet contributors:** The native image encoder uses [Meta’s DINOv3 License](https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md), while the optional [BiRefNet](https://github.com/ZhengPeng7/BiRefNet) matte model uses MIT. A GGUF conversion retains the original checkpoint’s terms.
+
+The [full attribution and license inventory](docs/application-licenses.md) credits the GGUF converters and links to upstream notices. The inference backends and weights are obtained separately.
