@@ -16,6 +16,22 @@ The Linux community gets a better inference pipeline because one developer refus
 
 **Assman** is the official demonstration: generated with Hunyuan3D and finished with additional agent-assisted Blender refinement. The shag eyebrows, torn spandex, trim, and final material assignments include authored work. The final model is not a raw model output. The [original demo archive](https://github.com/LucipurrsDad/BarkAndBake/releases/tag/v0.001) contains the GLB, Blender source, comparison image, and Unreal import guide under `demo/assman/`, plus the interactive viewer under `demo/viewer/`.
 
+## Model Lab: four backend choices
+
+The opt-in **Backend** menu keeps **Hunyuan3D 2.1** as the default 4K PBR workflow. Three alternatives completed textured generation on a Radeon RX 9070 XT (16 GB VRAM):
+
+| Backend | Texture workflow | First test observations |
+| --- | --- | --- |
+| **Hunyuan3D-2mini** | Standard single-view Mini for geometry, with the existing Hunyuan 2.1 4K paint stage | The facial geometry looked promising; lettering still came out poorly. |
+| **Pixal3D Q8** · experimental | Native ROCm, 1024 geometry and PBR field, 2048 atlas | Ran on the first try; the result was a poor match for the sample robot. |
+| **TRELLIS.2 Q8** · experimental | Native ROCm, 512 geometry and PBR field, 1024 atlas | Completed, but the sample robot came out looking like a mailbox. |
+
+These are initial observations, and the best backend may vary with the reference. The native options use their own PNG-backed PBR GLB exports. They require a reviewed transparent reference and share the same one-job-at-a-time inference guard as Hunyuan.
+
+**Bring your own weights.** Run `python3 -m scripts.setup_model_library --init` to create the local `models/` layout. The [Model Lab guide](docs/model-lab.md) lists the pinned downloads, checksum verification, compatible runtimes, and launch command. The Model Lab launcher opens a separate app at <http://127.0.0.1:7872> with its own saved assets and settings.
+
+**Finished results and desktop notices:** Ray-evidence downloads no longer break the browser preview of a completed save. Saved assets reopen with their evidence, including bakes where a single original textured GLB was renamed. Generation notices were confirmed to remain in KDE Plasma history after the popup fades. The current build passes **22 CPU tests**.
+
 ## Independent application preview
 
 This repository includes a modular, independently authored Gradio frontend that starts without inference models and connects to a separately installed **Bark & Bake-compatible** Hunyuan ROCm worker through its version-1 worker protocol. An unmodified upstream Tencent checkout is **not** sufficient. The frontend has been **published to GitHub `main` but has not replaced the existing installed desktop launcher**.
@@ -44,7 +60,7 @@ Both frontends produced the same coverage over occupied UV texels. **After recov
 
 All six exports contained lossless **4096 × 4096** textures and reimported in Blender with **160,000 textured triangles** each. The bird's larger unresolved region appeared in both frontends. These percentages are asset-specific; see the [coverage breakdown](docs/application-validation.md#4k-uv-coverage-both-frontends) for the rounding convention.
 
-**Frontend overhead and checks:** Idle RSS was **158 MiB** for the independent frontend versus **1,147 MiB** for the patched frontend (about **86% less**). The independent frontend passed **13 CPU tests** locally and in GitHub Actions without Torch. Cancellation, forced worker termination, resource admission, recovery, export, and ten-view ROCm CLIPSeg projection regression were exercised. The measured engine time varied by −0.4% to +2.2% across matched pairs; no inference-speed improvement is claimed. The production launcher was not changed. Refer to the [validation report](docs/application-validation.md) for exact conditions and caveats.
+**Frontend overhead and checks:** Idle RSS was **158 MiB** for the independent frontend versus **1,147 MiB** for the patched frontend (about **86% less**). At the time of the A/B, the independent frontend passed **13 CPU tests** locally and in GitHub Actions without Torch. Cancellation, forced worker termination, resource admission, recovery, export, and ten-view ROCm CLIPSeg projection regression were exercised. The measured engine time varied by −0.4% to +2.2% across matched pairs; no inference-speed improvement is claimed. The production launcher was not changed. Refer to the [validation report](docs/application-validation.md) for exact conditions and caveats.
 
 **Validation scope:** Standalone material reconstruction and Blender finishing passed separate end-to-end checks. The automatic reconstruction flag and output mapping were tested separately on CPU; the six A/B generations had optional reconstruction disabled. Landmark/ray-driven geometry deformation remains experimental and has **not** demonstrated successful correction of real generated meshes.
 

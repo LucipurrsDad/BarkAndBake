@@ -1,6 +1,6 @@
 # Public source status
 
-**Build stage:** Separate Model Lab ready for local testing at port 7872. The installed standalone preview remains in use.
+**Build stage:** Model Lab passed initial local testing and was approved for publication. The experimental launcher uses port 7872 and separate saves and settings.
 
 ## Completed
 
@@ -43,13 +43,14 @@
   affected saved textured assets, including their ray-evidence files.
 - Restored the original Assman dedication and turntable in the README, with
   the full demo linked through the existing v0.001 release.
+- Confirmed Mini, Pixal3D and TRELLIS.2 textured runs and KDE notification
+  retention in user testing. Recorded first visual observations and the
+  native runs' sampled memory in the Model Lab guide.
 
 ## Next
 
-- User is testing Model Lab, including Pixal3D and TRELLIS.2. Keep the branch
-  local until the user approves publication.
-- Run the two native first-fit profiles separately with a reviewed alpha
-  reference; full ROCm generation and peak resource use still need qualification.
+- Compare results across more references and assess lettering, fine geometry,
+  and resource peaks before recommending any alternative for production.
 - Validate landmark or ray-driven correction on additional real assets with independent views before considering production integration.
 - Broaden frontend preview testing to more ROCm configurations. Any future
   integrated backend distribution needs a separate license and asset review.
