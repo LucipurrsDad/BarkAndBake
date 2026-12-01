@@ -1,6 +1,6 @@
 # Public source status
 
-**Build stage:** Model Lab on port 7872 with TRELLIS.2 selected by default, 4K native presets, and automatic TRELLIS.2 closed geometry.
+**Build stage:** Model Lab on port 7872 with TRELLIS.2 selected by default, 12/16/20-step textured sampling, 4K presets, and automatic TRELLIS.2 closed geometry.
 
 ## Completed
 
@@ -82,6 +82,13 @@
   DINOv3 terms and documented the source of the installed BiRefNet GGUF.
 - Put TRELLIS.2 first and Hunyuan3D 2.1 second in Model Lab. The Hunyuan-only
   configuration keeps its existing default. All 29 CPU tests passed.
+- Added a TRELLIS.2 textured sampling selector with 12 as the default and
+  16 and 20 as options. Matched Assman runs with seed 1234 took 9:46, 12:23,
+  and 15:03, respectively; all three returned verified closed geometry
+  alongside the 4K bake. The 20-step result showed finer front-side detail.
+- Added VRAM admission numbers and Linux per-app estimates to native startup
+  errors after an otherwise viable run was blocked by open Blender viewports.
+  Passed all 30 CPU tests.
 
 ## Next
 

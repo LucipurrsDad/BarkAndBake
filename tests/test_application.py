@@ -3,6 +3,7 @@
 """CPU-only contract tests: no weights, GPU, backend install or systemd required."""
 
 import asyncio
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from io import BytesIO
@@ -32,7 +33,7 @@ from bark_and_bake.models import (
 from bark_and_bake.reference import bark_animation, key_image
 from bark_and_bake.native_backend import NativeWorker, PROFILES
 from bark_and_bake.native_progress import NativeProgress
-from bark_and_bake.native_runner import closed_geometry, execute as run_native, mesh_report, topology_report
+from bark_and_bake.native_runner import closed_geometry, execute as run_native, mesh_report, topology_report, vram_users
 from bark_and_bake.notifications import notify_generation
 from bark_and_bake.storage import AssetStorage
 from bark_and_bake.ui import MainWindow
@@ -343,11 +344,20 @@ class ApplicationTests(unittest.TestCase):
                                    ({}, ["", mini_key])):
             with self.subTest(native=bool(profiles)):
                 window = MainWindow(self.controller, "test", library=ModelLibrary(root), native_choices=profiles)
-                config = window.build().get_config_file()
+                ui = window.build()
+                config = ui.get_config_file()
                 selector = next(item["props"] for item in config["components"]
                                 if item["type"] == "dropdown" and item["props"]["label"] == "Backend")
                 self.assertEqual(selector["value"], expected[0])
                 self.assertEqual([key for _, key in selector["choices"]], expected)
+                endpoints = ui.get_api_info()["named_endpoints"]
+                for endpoint in ("/generate_shape", "/generate_textured"):
+                    params = {param["parameter_name"]: param for param in endpoints[endpoint]["parameters"]}
+                    if profiles and endpoint == "/generate_textured":
+                        self.assertEqual(params["native_steps"]["type"]["enum"], [12, 16, 20])
+                        self.assertEqual(params["native_steps"]["parameter_default"], 12)
+                    else:
+                        self.assertNotIn("native_steps", params)
 
     def test_native_options_route_per_request_and_keep_default(self):
         other = ControllableBackend()
@@ -426,11 +436,12 @@ class ApplicationTests(unittest.TestCase):
         source = {"number_of_faces": 12, "mesh_topology": {"edge_watertight": False}}
         closed = {"number_of_faces": 20, "mesh_topology": {"edge_watertight": True}, "status": "closed"}
         rejected = {"status": "rejected", "reason": "Test rejection"}
-        for index, (op, finish_report) in enumerate((
-            (Operation.TEXTURED, closed), (Operation.SHAPE, closed),
-            (Operation.TEXTURED, rejected), (Operation.SHAPE, rejected),
+        for index, (op, finish_report, requested_steps, expected_steps) in enumerate((
+            (Operation.TEXTURED, closed, 16, 16), (Operation.SHAPE, closed, 20, 12),
+            (Operation.TEXTURED, rejected, 20, 20), (Operation.SHAPE, rejected, None, 12),
+            (Operation.TEXTURED, closed, None, 12),
         )):
-            with self.subTest(operation=op, finish=finish_report["status"]):
+            with self.subTest(operation=op, finish=finish_report["status"], steps=requested_steps):
                 folder = jobs.queue_root / f"trellis-{index}"
                 folder.mkdir()
 
@@ -440,11 +451,14 @@ class ApplicationTests(unittest.TestCase):
                     (folder / "closed.glb").write_bytes(b"closed")
                     return finish(folder, [{**source, "geometry_finish": finish_report}])
 
-                request = replace(self.request, operation=op, backend="native:trellis2")
+                request = replace(self.request, operation=op, backend="native:trellis2", native_steps=requested_steps)
                 with (patch.object(native, "_check_installation"),
                       patch.object(jobs, "run", side_effect=complete),
                       patch("bark_and_bake.native_backend.supervised")):
                     result = native.run(request, Event(), lambda *_: None)
+                command = read_record(folder / "native.json", 8192)["command"]
+                self.assertEqual(command[command.index("--steps") + 1], str(expected_steps))
+                self.assertEqual(result.report["params"]["steps"], expected_steps)
                 if finish_report is closed:
                     self.assertEqual(result.raw.read_bytes(), b"closed")
                 elif op == Operation.TEXTURED:
@@ -474,16 +488,45 @@ class ApplicationTests(unittest.TestCase):
 
     def test_native_vram_preflight_starts_no_engine_when_headroom_is_low(self):
         counter = self.root / "mem_info_vram_used"
-        counter.write_text(str(12 * GIB))
-        counter.with_name("mem_info_vram_total").write_text(str(16 * GIB))
         record = {"host_working_mib": 12 * 1024, "gpu_working_mib": 9 * 1024}
-        with (patch("bark_and_bake.native_runner.required_worker_scope",
+        with (patch.dict(os.environ, {"HUNYUAN_VRAM_RESERVE_MIB": "2048"}),
+              patch("bark_and_bake.native_runner.required_worker_scope",
                     return_value=(self.root, self.root, 18 * GIB, 20 * GIB, 0)),
               patch("bark_and_bake.native_runner.amd_counter", return_value=counter),
+              patch("bark_and_bake.native_runner.vram_users", return_value=Counter(blender=4 * GIB)) as apps,
               patch("bark_and_bake.native_runner.subprocess.Popen") as process):
-            with self.assertRaisesRegex(ResourceLimit, "Insufficient graphics-inclusive VRAM"):
+            counter.write_text(str(12 * GIB))
+            total = counter.with_name("mem_info_vram_total")
+            total.write_text(str(16 * GIB))
+            with self.assertRaisesRegex(ResourceLimit, r"4,096 MiB free.*11,264 MiB.*blender") as shortage:
                 run_native(record, self.root)
+            self.assertIn("closing unneeded apps", str(shortage.exception))
+
+            counter.write_text("0")
+            total.write_text(str(8 * GIB))
+            with self.assertRaisesRegex(ResourceLimit, r"exceeds GPU memory capacity .*8,192 MiB") as too_small:
+                run_native(record, self.root)
+            self.assertNotIn("closing", str(too_small.exception))
+            apps.assert_called_once()
             process.assert_not_called()
+
+    def test_vram_diagnostics_group_app_clients_on_the_selected_gpu(self):
+        pci = "0000:03:00.0"
+        for pid, name, fdinfo in (
+            ("100", "blender", {1: (pci, 1, 2048), 2: (pci, 1, 2048)}),
+            ("200", "blender", {1: (pci, 2, 1024), 2: ("0000:04:00.0", 3, 4096)}),
+            ("300", "brave", {1: (pci, 3, 512)}),
+        ):
+            proc = self.root / pid
+            folder = proc / "fdinfo"
+            folder.mkdir(parents=True)
+            (proc / "comm").write_text(name)
+            for fd, (device, client, kib) in fdinfo.items():
+                (folder / str(fd)).write_text(
+                    f"drm-driver:\tamdgpu\ndrm-pdev:\t{device}\ndrm-client-id:\t{client}\n"
+                    f"drm-resident-vram:\t{kib} KiB\n"
+                )
+        self.assertEqual(vram_users(pci, self.root), {"blender": 3 * 1024**2, "brave": 512 * 1024})
 
     def test_native_progress_tracks_cascade_and_pbr_steps_from_streamed_logs(self):
         events = []

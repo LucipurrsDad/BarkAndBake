@@ -14,6 +14,7 @@ from bark_and_bake.models import (
     BackendError, Cancelled, ExportRequest, FinishingRequest, GenerationRequest, MaterialRequest, Operation,
     PaintSettings, ShapeSettings,
 )
+from bark_and_bake.native_backend import STEPS, TRELLIS_BACKEND, TRELLIS_STEP_CHOICES
 from bark_and_bake.notifications import notify_generation
 from bark_and_bake.reference import example_reference, key_image
 from hy3dpaint.host_memory import MIB, desktop_reserve, estimate_stages, host_sample
@@ -64,13 +65,14 @@ class MainWindow:
     def _generation_callback(self, op):
         def run(image, name, steps, guidance, seed, octree, chunks, randomize, background, paint_faces,
                 paint_steps, automatic, contour, strength, iterations, rays, bark, prompt, front, back, left,
-                right, local_model, session, progress=gr.Progress()):
+                right, local_model, session, native_steps=None, progress=gr.Progress()):
             if self.library is not None and local_model is None:
                 raise gr.Error("Choose a backend before generating.")
             if local_model in self.native_choices:
                 request = GenerationRequest(
                     op, image, name or "", ShapeSettings(seed=seed, randomize=randomize, remove_background=False),
                     barking=False, backend=local_model,
+                    native_steps=native_steps if local_model == TRELLIS_BACKEND and op == Operation.TEXTURED else None,
                 )
             else:
                 request = GenerationRequest(
@@ -162,7 +164,7 @@ class MainWindow:
     def _model_choices(self):
         mini = "hunyuan3d-2mini/hunyuan3d-dit-v2-mini"
         labels = {"": self.controller.backend.name, mini: "Hunyuan3D-2mini · Hunyuan PBR"}
-        trellis = "native:trellis2"
+        trellis = TRELLIS_BACKEND
         choices = [(self.native_choices[trellis].name, trellis)] if trellis in self.native_choices else []
         choices.extend((labels.get(key, label), key) for label, key in self.library.choices())
         choices.extend((profile.name, key) for key, profile in self.native_choices.items() if key != trellis)
@@ -183,6 +185,7 @@ class MainWindow:
         cap = self.cap
         texturing = Operation.TEXTURED in cap.operations
         material_enabled = Operation.MATERIALS in cap.operations
+        trellis_steps = None
         with gr.Blocks(title="Bark & Bake", analytics_enabled=False, delete_cache=(3600, 86400)) as ui:
             session = gr.State(value=lambda: Session(), delete_callback=self.controller.release)
             preferences = gr.BrowserState([cap.barking, False, False, False], storage_key="bark-bake-workspace-v1",
@@ -240,6 +243,12 @@ class MainWindow:
                         with gr.Row():
                             randomize = gr.Checkbox(True, label="Randomize seed")
                             seed = gr.Slider(0, 10_000_000, 1234, step=1, label="Seed")
+                        if TRELLIS_BACKEND in self.native_choices:
+                            trellis_steps = gr.Radio(
+                                TRELLIS_STEP_CHOICES, value=STEPS, label="TRELLIS.2 sampling steps",
+                                info="For Generate textured. Changes both geometry and material sampling.",
+                                visible=initial_profile is self.native_choices[TRELLIS_BACKEND],
+                            )
                         with gr.Group(visible=initial_profile is None) as hunyuan_options:
                             with gr.Row():
                                 background = gr.Checkbox(True, label="Remove background")
@@ -319,12 +328,19 @@ class MainWindow:
                             finishing_file = gr.DownloadButton(label="Accepted corrected GLB")
 
             if self.library is not None:
+                backend_controls = [model_detail, hunyuan_options, prompt]
+                if trellis_steps is not None:
+                    backend_controls.append(trellis_steps)
+
                 def show_backend(selected):
                     profile = self.native_choices.get(selected)
-                    return (self._backend_detail(profile), gr.update(visible=profile is None),
-                            gr.update(visible=profile is None and cap.text_reference))
+                    updates = [self._backend_detail(profile), gr.update(visible=profile is None),
+                               gr.update(visible=profile is None and cap.text_reference)]
+                    if trellis_steps is not None:
+                        updates.append(gr.update(visible=selected == TRELLIS_BACKEND))
+                    return updates
 
-                local_model.change(show_backend, local_model, [model_detail, hunyuan_options, prompt],
+                local_model.change(show_backend, local_model, backend_controls,
                                    queue=False, api_visibility="private")
 
             pref_controls = [bark, automatic, contour, rays]
@@ -350,7 +366,10 @@ class MainWindow:
                                  prompt, front, back, left, right, local_model, session]
             assets = [preview, geometry, report, original, package, ray_files]
             for button, op in ((shape_btn, Operation.SHAPE), (paint_btn, Operation.TEXTURED)):
-                button.click(self._generation_callback(op), generation_inputs, [*assets, seed, workflow],
+                inputs = generation_inputs
+                if op == Operation.TEXTURED and trellis_steps is not None:
+                    inputs = [*inputs, trellis_steps]
+                button.click(self._generation_callback(op), inputs, [*assets, seed, workflow],
                               api_name=f"generate_{op.value}", concurrency_limit=8).then(
                                  refresh, outputs=reload_targets, queue=False, api_visibility="private",
                              )

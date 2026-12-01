@@ -26,6 +26,10 @@ TRELLIS.2 now runs a 256-voxel CPU finishing pass with Blender (`blender` on `PA
 
 Native progress is based on the CLI's actual stages and sampler steps, including coarse and refined geometry, PBR sampling, and UV baking. Percentages weight these stages and do not predict total run time. A stage without step counts stays at its last reported milestone until the CLI reports the next one.
 
+Under **Advanced settings → TRELLIS.2 sampling steps**, choose **12** (default), **16**, or **20** for **Generate textured**. The pinned runtime uses the same step count for geometry and PBR sampling in that job, so both can change even at the same seed. **Generate shape** and Pixal3D keep using 12. The selected count appears in **Statistics**.
+
+If a native job cannot start because VRAM is occupied, the error shows current free GPU memory, the worker and desktop budgets, and the largest visible GPU users when Linux exposes per-app estimates. If the preset exceeds total GPU memory with the reserve, the error reports that capacity limit instead.
+
 ## Put your weights in `models/`
 
 The repo provides the frontend and setup scripts. Obtain all weights and runtimes separately; see the [attribution and license inventory](application-licenses.md#separately-installed-models-and-runtimes). Initialize the local layout:

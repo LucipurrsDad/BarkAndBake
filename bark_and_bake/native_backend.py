@@ -27,17 +27,19 @@ class NativeProfile:
     paint: str
 
 
+TRELLIS_BACKEND = "native:trellis2"
 PROFILES = {
     "native:pixal3d": NativeProfile(
         "Pixal3D · ROCm (experimental)", "pixal3d", 1024, 4096, 8192, 9216,
         ("pixal3d_naf.gguf", "pixal3d_ss_flow.gguf", "pixal3d_shape_flow_512.gguf",
          "pixal3d_shape_flow_1024.gguf"), "pixal3d_tex_flow_1024.gguf"),
-    "native:trellis2": NativeProfile(
+    TRELLIS_BACKEND: NativeProfile(
         "TRELLIS.2 · ROCm (experimental)", "trellis", 1024, 4096, 8192, 9216,
         ("ss_flow.gguf", "shape_flow_512.gguf", "shape_flow_1024.gguf"), "tex_flow_1024.gguf"),
 }
 SHARED = ("dinov3.gguf", "ss_dec.gguf", "shape_dec.gguf")
 STEPS = 12
+TRELLIS_STEP_CHOICES = (STEPS, 16, 20)
 MAX_TOKENS = 12288
 
 
@@ -66,11 +68,11 @@ class NativeWorker:
             if not is_gguf(self.models / name):
                 raise BackendError(f"Missing or invalid {name}. See the native model library setup.")
 
-    def _command(self, profile, seed, folder, textured, background):
+    def _command(self, profile, seed, folder, textured, background, *, steps=STEPS):
         args = [str(self.executable), str(folder / "reference.png"), str(folder / "asset.glb"),
                 "--models", str(self.models), "--model", profile.family, "--backend", "ROCm",
                 "--gpu", "0", "--require-gpu", "--sched", "off", "--threads", "4",
-                "--seed", str(seed), "--steps", str(STEPS), "--res", str(profile.resolution),
+                "--seed", str(seed), "--steps", str(steps), "--res", str(profile.resolution),
                 "--max-tokens", str(MAX_TOKENS),
                 "--bg-removal", "birefnet" if background == "birefnet" else "threshold"]
         if textured:
@@ -87,6 +89,12 @@ class NativeWorker:
         request.validate()
         if request.image is None:
             raise BackendError("Upload a reference image for this native model.")
+        textured = request.operation == Operation.TEXTURED
+        steps = STEPS
+        if request.backend == TRELLIS_BACKEND and textured and request.native_steps is not None:
+            if request.native_steps not in TRELLIS_STEP_CHOICES:
+                raise BackendError("Choose 12, 16, or 20 TRELLIS.2 sampling steps.")
+            steps = int(request.native_steps)
         check_image(request.image)
         image = request.image.convert("RGBA")
         low, high = image.getchannel("A").getextrema()
@@ -96,7 +104,6 @@ class NativeWorker:
             background = "input-alpha"
         else:
             background = "birefnet" if is_gguf(self.models / "birefnet.gguf") else "threshold"
-        textured = request.operation == Operation.TEXTURED
         self._check_installation(profile, textured)
         seed = secrets.randbelow(10_000_001) if request.shape.randomize else int(request.shape.seed)
 
@@ -104,7 +111,7 @@ class NativeWorker:
             image.save(folder / "reference.png", format="PNG")
             record = folder / "native.json"
             write_json(record, {
-                "command": self._command(profile, seed, folder, textured, background),
+                "command": self._command(profile, seed, folder, textured, background, steps=steps),
                 "gpu_working_mib": profile.texture_vram_mib if textured else profile.shape_vram_mib,
                 "host_working_mib": 12 * 1024,
                 "atlas": profile.atlas if textured else None,
@@ -118,7 +125,7 @@ class NativeWorker:
                 "asset_name": request.name.strip() or profile.name,
                 "seed": seed,
                 "model": profile.name,
-                "params": {"geometry_resolution": profile.resolution, "steps": STEPS, "max_tokens": MAX_TOKENS,
+                "params": {"geometry_resolution": profile.resolution, "steps": steps, "max_tokens": MAX_TOKENS,
                            "texture_field_resolution": profile.resolution if textured else None,
                            "atlas_size": profile.atlas if textured else None, "background_removal": background},
                 **result[0],

@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Run a native CLI inside a verified worker scope; sample the desktop's VRAM."""
 
+from collections import Counter
 from io import BytesIO
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -28,6 +30,60 @@ def amd_counter():
     if len(devices) != 1:
         raise ResourceLimit("The experimental native adapter requires one visible AMD PCI VRAM counter.")
     return devices.pop()
+
+
+def vram_users(pci_device, proc_root=Path("/proc")):
+    """Estimate VRAM held by this user's visible AMD DRM clients."""
+    usage = Counter()
+    clients = set()
+    try:
+        processes = list(proc_root.iterdir())
+    except OSError:
+        return usage
+    for process in processes:
+        if not process.name.isdecimal():
+            continue
+        try:
+            if process.stat().st_uid != os.getuid():
+                continue
+            name = re.sub(r"[^a-zA-Z0-9_.+ -]", "?", (process / "comm").read_text(errors="replace").strip())
+            descriptors = list((process / "fdinfo").iterdir())
+        except OSError:
+            continue
+        for descriptor in descriptors:
+            try:
+                fields = {key: value.strip() for key, _, value in
+                          (line.partition(":") for line in descriptor.read_text(errors="replace").splitlines())}
+                client = fields.get("drm-client-id")
+                if (fields.get("drm-driver") != "amdgpu" or fields.get("drm-pdev") != pci_device
+                        or client is None or client in clients):
+                    continue
+                memory = fields.get("drm-resident-vram", fields.get("drm-memory-vram", "0 KiB"))
+                amount, unit = memory.split()
+                kib = int(amount)
+                if unit != "KiB" or kib <= 0:
+                    continue
+            except (OSError, ValueError):
+                continue
+            clients.add(client)
+            usage[name or "Unknown app"] += kib * 1024
+    return usage
+
+
+def vram_admission_error(counter, total, free, working, reserve):
+    required = working + reserve
+    budget = (f"Needs {required // MIB:,} MiB free "
+              f"({working // MIB:,} MiB worker + {reserve // MIB:,} MiB desktop reserve).")
+    if total < required:
+        return f"This preset exceeds GPU memory capacity ({total // MIB:,} MiB total). {budget}"
+    apps = vram_users(counter.parent.name).most_common(4)
+    shortfall = (required - free + MIB - 1) // MIB
+    detail = (f"Not enough GPU memory (VRAM): {free // MIB:,} MiB free of {total // MIB:,} MiB. "
+              f"{budget} Free at least {shortfall:,} MiB by closing unneeded apps or GPU previews, then retry.")
+    if apps:
+        largest = ", ".join(f"{app} (~{memory // MIB:,} MiB)" for app, memory in apps)
+        detail += f" Largest visible GPU users: {largest}."
+    return detail
 
 
 def read_accessor(stream, data, bin_start, bin_size, index, kind, components):
@@ -159,14 +215,18 @@ def closed_geometry(folder):
 
 def execute(record, folder):
     scope, control, _, maximum, _ = required_worker_scope()
-    if maximum < record["host_working_mib"] * MIB:
-        raise ResourceLimit("The native profile needs at least 12 GiB of admitted worker RAM.")
+    host_working = record["host_working_mib"]
+    if maximum < host_working * MIB:
+        raise ResourceLimit(f"Not enough admitted system RAM: {maximum // MIB:,} MiB for the worker; "
+                            f"this preset needs {host_working:,} MiB.")
     counter = amd_counter()
     total = int(counter.with_name("mem_info_vram_total").read_text())
     reserve = max(2048, int(os.environ.get("HUNYUAN_VRAM_RESERVE_MIB", "2048"))) * MIB
     peak = int(counter.read_text())
-    if total - peak < reserve + record["gpu_working_mib"] * MIB:
-        raise ResourceLimit("Insufficient graphics-inclusive VRAM for the native profile and desktop reserve.")
+    free = max(0, total - peak)
+    working = record["gpu_working_mib"] * MIB
+    if free < reserve + working:
+        raise ResourceLimit(vram_admission_error(counter, total, free, working, reserve))
     progress = folder / "progress.json"
 
     def update(fraction, description):

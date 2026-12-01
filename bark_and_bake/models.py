@@ -109,6 +109,7 @@ class GenerationRequest:
     views: tuple[Image.Image | None, ...] = (None, None, None, None)
     local_model: str | None = None
     backend: str = ""
+    native_steps: int | None = None
 
     def validate(self) -> None:
         if self.operation not in (Operation.SHAPE, Operation.TEXTURED):
