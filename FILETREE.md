@@ -26,6 +26,7 @@
 │   ├── model_library.py                   # Trusted local Hunyuan shape checkpoint discovery
 │   ├── models.py                          # Requests, results, capabilities and validation
 │   ├── native_backend.py                  # Per-request Pixal3D and TRELLIS.2 CLI adapter
+│   ├── native_progress.py                 # Native CLI stages and sampler steps for the progress bar
 │   ├── native_runner.py                   # Scope/VRAM admission and native GLB validation
 │   ├── notifications.py                   # Frontend-owned desktop generation notices
 │   ├── reference.py                       # Image preparation and original procedural artwork

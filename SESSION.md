@@ -73,6 +73,10 @@
   byte-for-byte. Replayed both shape-only and textured results under the
   worker guard: closing and validation took 1.8 s and 2.8 s, respectively.
   Passed 27 CPU tests, including save/reopen and rejected-remesh fallback.
+- Replaced the stuck 9% native progress update with streamed CLI stages and
+  sampler steps for both native engines. Verified 1024 cascade log replay and
+  observed live shape, PBR, UV and Blender progress in a guarded TRELLIS.2
+  smoke run.
 
 ## Next
 

@@ -24,6 +24,8 @@ Both 4K textured exports completed on the built-in robot at seed 1234. Both had 
 
 TRELLIS.2 now runs a 256-voxel CPU finishing pass with Blender (`blender` on `PATH`). **Generate shape** opens the accepted closed GLB by default. **Generate textured** keeps the native 4K PBR GLB in **Appearance** and saves the closed, untextured GLB separately in **Geometry**. Use the Geometry viewer's download button for the exact checked GLB; format conversion and optional simplification are separate operations. If Blender is unavailable or the repair fails validation, the native mesh is retained. **Statistics → `geometry_finish`** records whether the closed export was accepted. The check covers edges, vertex connectivity, winding, and positive volume; it is not a slicer or self-intersection test.
 
+Native progress is based on the CLI's actual stages and sampler steps, including coarse and refined geometry, PBR sampling, and UV baking. Percentages weight these stages and do not predict total run time. A stage without step counts stays at its last reported milestone until the CLI reports the next one.
+
 ## Put your weights in `models/`
 
 The repo provides the frontend and setup scripts. Obtain all weights and runtimes separately. Initialize the local layout:

@@ -31,6 +31,7 @@ from bark_and_bake.models import (
 )
 from bark_and_bake.reference import bark_animation, key_image
 from bark_and_bake.native_backend import NativeWorker, PROFILES
+from bark_and_bake.native_progress import NativeProgress
 from bark_and_bake.native_runner import closed_geometry, execute as run_native, mesh_report, topology_report
 from bark_and_bake.notifications import notify_generation
 from bark_and_bake.storage import AssetStorage
@@ -480,6 +481,54 @@ class ApplicationTests(unittest.TestCase):
             with self.assertRaisesRegex(ResourceLimit, "Insufficient graphics-inclusive VRAM"):
                 run_native(record, self.root)
             process.assert_not_called()
+
+    def test_native_progress_tracks_cascade_and_pbr_steps_from_streamed_logs(self):
+        events = []
+        tracker = NativeProgress(textured=True, update=lambda portion, label: events.append((portion, label)))
+        log = b"\r\n".join([
+            b"[1/6] preprocess reference.png",
+            b"[2/6] DINOv3 conditioning",
+            b"[3/6] sparse-structure flow + decode",
+            b"      [flow] [....] 0/2    0.0s starting",
+            b"      [flow] [##..] 1/2    0.5s",
+            b"      [flow] [####] 2/2    1.0s",
+            b"[4/7] shape SLAT flow (LR 512 -> upsample -> HR 1024 cascade, max_tok=12288)",
+            b"      [flow] [....] 0/2    0.0s",
+            b"      [flow] [##..] 1/2    0.5s",
+            b"      [flow] [####] 2/2    1.0s",
+            b"      upsampled coords @res512=190497 -> quantized @res1024 (grid 64) = 5377 tokens",
+            b"      [flow] [....] 0/2    0.0s",
+            b"      [flow] [##..] 1/2    0.5s",
+            b"      [flow] [####] 2/2    1.0s",
+            b"[5/7] FlexiDualGrid shape decode -> mesh @res1024",
+            b"[6/7] texture SLAT flow + PBR decode",
+            b"      [flow] [....] 0/2    0.0s",
+            b"      [flow] [##..] 1/2    0.5s",
+            b"      [flow] [####] 2/2    1.0s",
+            b"[7/7] write asset.glb",
+            b"  uv_bake: 5 components (0 tiny, 0 faces -> strip S=0)",
+            b"  uv_bake: atlas 4096x4096 (xatlas 1124x1128), Vo=192937 Fo=297982",
+            b"",
+        ])
+        for offset in range(0, len(log), 13):
+            tracker.feed(log[offset:offset + 13])
+        self.assertEqual([portion for portion, _ in events], sorted(portion for portion, _ in events))
+        labels = [label for _, label in events]
+        for expected in ("Sample sparse structure", "Sample coarse geometry", "Refine high-resolution geometry",
+                         "Sample PBR materials"):
+            self.assertIn(f"{expected} · step 1/2", labels)
+        self.assertIn("Unwrap UVs and bake the atlas", labels)
+        self.assertEqual(events[-1], (.90, "Encode textures and write the GLB"))
+
+    def test_native_shape_progress_skips_texture_stages(self):
+        events = []
+        tracker = NativeProgress(textured=False, update=lambda portion, label: events.append((portion, label)))
+        tracker.feed(b"[4/7] shape SLAT flow (512)\n"
+                     b"  [flow] [....] 0/2\n  [flow] [##..] 1/2\n  [flow] [####] 2/2\n"
+                     b"[5/7] FlexiDualGrid shape decode -> mesh @res512\n[7/7] write asset.glb\n")
+        self.assertIn((.55, "Sample geometry · step 1/2"), events)
+        self.assertEqual(events[-1], (.88, "Export geometry"))
+        self.assertFalse(any("PBR" in label for _, label in events))
 
     def test_native_glb_checks_embedded_lossless_atlas(self):
         png = BytesIO()

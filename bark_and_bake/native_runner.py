@@ -16,6 +16,7 @@ import numpy as np
 from PIL import Image
 
 from bark_and_bake.guarded_job import read_record
+from bark_and_bake.native_progress import NativeProgress
 from bark_and_bake.reference import UPLOAD_LIMIT
 from hy3dpaint.host_memory import MIB, ResourceLimit, required_worker_scope
 from hy3dpaint.residency import write_json
@@ -167,16 +168,32 @@ def execute(record, folder):
     if total - peak < reserve + record["gpu_working_mib"] * MIB:
         raise ResourceLimit("Insufficient graphics-inclusive VRAM for the native profile and desktop reserve.")
     progress = folder / "progress.json"
+
+    def update(fraction, description):
+        write_json(progress, {"fraction": fraction, "description": description})
+
+    tracker = NativeProgress(bool(record["atlas"]), update)
+    log_path = folder / "native.log"
+
+    def forward_log(stream):
+        block = stream.read(64 * 1024)
+        if block:
+            sys.stdout.buffer.write(block)
+            sys.stdout.flush()
+            tracker.feed(block)
+
     started = monotonic()
-    write_json(progress, {"fraction": .09, "description": "Native ROCm inference · memory monitoring active"})
+    update(.04, "Starting the native ROCm worker")
     (control / "active").touch()
     try:
-        with subprocess.Popen(record["command"]) as child:
+        with (log_path.open("wb") as output, log_path.open("rb") as stream,
+              subprocess.Popen(record["command"], stdout=output, stderr=subprocess.STDOUT) as child):
             try:
                 while child.poll() is None:
                     peak = max(peak, int(counter.read_text()))
                     if total - peak < reserve:
                         raise ResourceLimit("Stopped native inference to protect the desktop VRAM reserve.")
+                    forward_log(stream)
                     try:
                         child.wait(timeout=.25)
                     except subprocess.TimeoutExpired:
@@ -189,13 +206,16 @@ def execute(record, folder):
                     except subprocess.TimeoutExpired:
                         child.kill()
                         child.wait()
+                forward_log(stream)
             if child.returncode:
                 # Keep the native CLI's diagnostic at the end of the guarded log.
+                stream.seek(max(stream.tell(), log_path.stat().st_size - 8 * 1024))
+                forward_log(stream)
                 return child.returncode
-        write_json(progress, {"fraction": .92, "description": "Check native mesh topology and material maps"})
+        update(.92, "Check native mesh topology and material maps")
         report = mesh_report(folder / "asset.glb", record["atlas"])
         if record.get("close_geometry"):
-            write_json(progress, {"fraction": .95, "description": "Close and verify separate TRELLIS.2 geometry"})
+            update(.95, "Close and verify separate TRELLIS.2 geometry")
             report["geometry_finish"] = closed_geometry(folder)
         report.update(time_seconds=monotonic() - started, peak_sampled_pci_vram_mib=peak // MIB,
                       worker_ram_peak_mib=int((scope / "memory.peak").read_text()) // MIB)
