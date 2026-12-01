@@ -1,6 +1,6 @@
 # Public source status
 
-**Build stage:** Published base Model Lab plus a local-only 4K native preset trial. Wait for user testing before publishing the trial.
+**Build stage:** Model Lab on port 7872 with 4K native presets and default TRELLIS.2 closed geometry, ready for user stress testing.
 
 ## Completed
 
@@ -56,11 +56,29 @@
 - Verified both 4K textured exports and worker reclamation on the built-in
   robot. Neither passed the watertight edge test: both had zero boundary
   edges, but TRELLIS.2 had 292 non-manifold edges and Pixal3D had 1,954.
+- Reimported both GLBs in Blender, confirmed the edge counts, and reviewed
+  front/rear overlays. TRELLIS.2 defects project mainly around the faceplate
+  and lower body; Pixal3D's densest cluster is on the folded underside.
+- Rechecked the seven upstream `trellis.cpp` v0.4.3 Radeon 8060S ROCm
+  showcase GLBs with the same topology audit. All seven had zero boundary
+  edges and 17–10,110 non-manifold edges. Found similar Pixal3D reports
+  outside this ROCm runtime, but no matched ROCm topology comparison.
+- Probed watertight TRELLIS.2 finishing on the existing robot without
+  rerunning inference. Blender voxel remesh produced a closed geometry-only
+  GLB in a 0.93 s remesh pass. Native tetrahedral remesh also produced clean
+  edges, but its topology-preserving QEM took 190 s on this sample before
+  baking. A faster 6.6 s simplifier reintroduced 426 non-manifold edges.
+- Made the bounded Blender pass automatic for TRELLIS.2. Closed geometry is
+  published only after validation, and the native 4K textured GLB is kept
+  byte-for-byte. Replayed both shape-only and textured results under the
+  worker guard: closing and validation took 1.8 s and 2.8 s, respectively.
+  Passed 27 CPU tests, including save/reopen and rejected-remesh fallback.
 
 ## Next
 
-- Test the 4K native presets locally on more references. Compare open edges,
-  non-manifold edges, geometry fidelity and resource peaks before publication.
+- Stress-test the TRELLIS.2 geometry companion on more references, especially
+  thin parts and long hair. Verify a closed textured output before changing
+  the native PBR bake.
 - Validate landmark or ray-driven correction on additional real assets with independent views before considering production integration.
 - Broaden frontend preview testing to more ROCm configurations. Any future
   integrated backend distribution needs a separate license and asset review.

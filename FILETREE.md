@@ -47,6 +47,7 @@
 │   ├── host_memory.py                     # Linux kernel memory admission and accounting
 │   └── residency.py                       # Shared lease and reclamation checks
 ├── scripts/
+│   ├── close_native_geometry.py           # Headless Blender voxel remesh and closed geometry export
 │   ├── compare_app_outputs.py             # Numeric and decoded-pixel A/B comparison
 │   ├── launch_model_lab.sh                # Isolated model-lab launch and model folder selection
 │   ├── model_files.json                   # Pinned weight sizes and hashes (metadata only)

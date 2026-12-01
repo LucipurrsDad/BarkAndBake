@@ -24,13 +24,15 @@ The opt-in **Backend** menu keeps **Hunyuan3D 2.1** as the default 4K PBR workfl
 | --- | --- | --- |
 | **Hunyuan3D-2mini** | Standard single-view Mini for geometry, with the existing Hunyuan 2.1 4K paint stage | The facial geometry looked promising; lettering still came out poorly. |
 | **Pixal3D Q8** · experimental | Native ROCm, 1024 geometry and PBR field, 4K atlas in the current trial | Ran on the first try; the result was a poor match for the sample robot. |
-| **TRELLIS.2 Q8** · experimental | Native ROCm, 1024 geometry and PBR field, 4K atlas in the current trial | The earlier 512 preset completed, but the sample robot came out looking like a mailbox. |
+| **TRELLIS.2 Q8** · experimental | Native ROCm, 1024 geometry and PBR field, 4K atlas; automatic Blender-checked closed geometry | The earlier 512 preset completed, but the sample robot came out looking like a mailbox. |
 
 These are initial observations, and the best backend may vary with the reference. The native options use their own PNG-backed PBR GLB exports and share the same one-job-at-a-time inference guard as Hunyuan. **Statistics** reports boundary and non-manifold edges after accounting for UV seams. Native engines keep a supplied alpha matte or remove the background from an opaque reference using optional BiRefNet weights or a built-in white-background threshold.
 
+**TRELLIS.2 closed geometry:** If Blender is installed, TRELLIS.2 automatically voxel-remeshes and validates a geometry-only GLB. Download it from **Geometry**; in a textured job, the original 4K bake stays under **Appearance**. A failed or skipped repair keeps the native result, with the status under **Statistics → `geometry_finish`**.
+
 **Bring your own weights.** Run `python3 -m scripts.setup_model_library --init` to create the local `models/` layout. The [Model Lab guide](docs/model-lab.md) lists the pinned downloads, checksum verification, compatible runtimes, and launch command. The Model Lab launcher opens a separate app at <http://127.0.0.1:7872> with its own saved assets and settings.
 
-**Finished results and desktop notices:** Ray-evidence downloads no longer break the browser preview of a completed save. Saved assets reopen with their evidence, including bakes where a single original textured GLB was renamed. Generation notices were confirmed to remain in KDE Plasma history after the popup fades. The current build passes **22 CPU tests**.
+**Finished results and desktop notices:** Ray-evidence downloads no longer break the browser preview of a completed save. Saved assets reopen with their evidence, including bakes where a single original textured GLB was renamed. Generation notices were confirmed to remain in KDE Plasma history after the popup fades.
 
 ## Independent application preview
 

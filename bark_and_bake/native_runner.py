@@ -6,6 +6,7 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
@@ -127,6 +128,34 @@ def mesh_report(path, atlas):
     return {"number_of_faces": len(faces), "mesh_topology": topology_report(np.concatenate(positions), faces)}
 
 
+def closed_geometry(folder):
+    """Validate the Blender companion independently of the native appearance GLB."""
+    blender = shutil.which("blender")
+    grid = 256
+    outcome = {"method": "blender-voxel-remesh", "grid": grid}
+    if blender is None:
+        return {**outcome, "status": "skipped", "reason": "Blender was not found on PATH."}
+    output = folder / "closed.glb"
+    script = Path(__file__).resolve().parents[1] / "scripts" / "close_native_geometry.py"
+    started = monotonic()
+    try:
+        subprocess.run([blender, "--background", "--factory-startup", "--disable-autoexec", "--threads", "4",
+                        "--python-exit-code", "1", "--python", str(script), "--",
+                        str(folder / "asset.glb"), str(output), str(grid)],
+                       stdin=subprocess.DEVNULL, check=True, timeout=45)
+        report = mesh_report(output, None)
+        topology = report["mesh_topology"]
+        if not topology["edge_watertight"] or topology["winding_conflicts"]:
+            raise ValueError("The exported GLB did not pass the closed-edge and winding checks.")
+    except subprocess.TimeoutExpired:
+        return {**outcome, "status": "rejected", "reason": "The Blender finishing pass timed out."}
+    except subprocess.CalledProcessError:
+        return {**outcome, "status": "rejected", "reason": "Blender could not produce a checked closed mesh."}
+    except (OSError, ValueError, struct.error, KeyError, IndexError, TypeError) as error:
+        return {**outcome, "status": "rejected", "reason": str(error)[:240]}
+    return {**outcome, **report, "status": "closed", "time_seconds": monotonic() - started}
+
+
 def execute(record, folder):
     scope, control, _, maximum, _ = required_worker_scope()
     if maximum < record["host_working_mib"] * MIB:
@@ -165,6 +194,9 @@ def execute(record, folder):
                 return child.returncode
         write_json(progress, {"fraction": .92, "description": "Check native mesh topology and material maps"})
         report = mesh_report(folder / "asset.glb", record["atlas"])
+        if record.get("close_geometry"):
+            write_json(progress, {"fraction": .95, "description": "Close and verify separate TRELLIS.2 geometry"})
+            report["geometry_finish"] = closed_geometry(folder)
         report.update(time_seconds=monotonic() - started, peak_sampled_pci_vram_mib=peak // MIB,
                       worker_ram_peak_mib=int((scope / "memory.peak").read_text()) // MIB)
         write_json(folder / "response.json", {"result": [report]})

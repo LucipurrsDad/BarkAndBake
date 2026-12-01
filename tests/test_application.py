@@ -31,7 +31,7 @@ from bark_and_bake.models import (
 )
 from bark_and_bake.reference import bark_animation, key_image
 from bark_and_bake.native_backend import NativeWorker, PROFILES
-from bark_and_bake.native_runner import execute as run_native, mesh_report, topology_report
+from bark_and_bake.native_runner import closed_geometry, execute as run_native, mesh_report, topology_report
 from bark_and_bake.notifications import notify_generation
 from bark_and_bake.storage import AssetStorage
 from bark_and_bake.ui import MainWindow
@@ -407,12 +407,66 @@ class ApplicationTests(unittest.TestCase):
                       patch("bark_and_bake.native_backend.supervised")):
                     result = native.run(request, Event(), lambda *_: None)
                 self.assertEqual(result.report["params"]["background_removal"], background)
-                command = read_record(folder / "native.json", 8192)["command"]
+                record = read_record(folder / "native.json", 8192)
+                self.assertTrue(record["close_geometry"])
+                command = record["command"]
                 flag = command[command.index("--bg-removal") + 1]
                 self.assertEqual(flag, "birefnet" if background == "birefnet" else "threshold")
                 with Image.open(folder / "reference.png") as staged:
                     self.assertEqual(staged.mode, staged_mode)
                     self.assertEqual(staged.tobytes(), image.convert(staged_mode).tobytes())
+
+    def test_trellis_publishes_closed_geometry_and_keeps_the_textured_glb(self):
+        jobs = GuardedJobs(self.storage, self.root / "jobs")
+        native = NativeWorker(self.root / "trellis-cli", self.root / "models", jobs)
+        source = {"number_of_faces": 12, "mesh_topology": {"edge_watertight": False}}
+        closed = {"number_of_faces": 20, "mesh_topology": {"edge_watertight": True}, "status": "closed"}
+        rejected = {"status": "rejected", "reason": "Test rejection"}
+        for index, (op, finish_report) in enumerate((
+            (Operation.TEXTURED, closed), (Operation.SHAPE, closed),
+            (Operation.TEXTURED, rejected), (Operation.SHAPE, rejected),
+        )):
+            with self.subTest(operation=op, finish=finish_report["status"]):
+                folder = jobs.queue_root / f"trellis-{index}"
+                folder.mkdir()
+
+                def complete(_cancel, _progress, prepare, finish):
+                    prepare(folder)
+                    (folder / "asset.glb").write_bytes(b"native")
+                    (folder / "closed.glb").write_bytes(b"closed")
+                    return finish(folder, [{**source, "geometry_finish": finish_report}])
+
+                request = replace(self.request, operation=op, backend="native:trellis2")
+                with (patch.object(native, "_check_installation"),
+                      patch.object(jobs, "run", side_effect=complete),
+                      patch("bark_and_bake.native_backend.supervised")):
+                    result = native.run(request, Event(), lambda *_: None)
+                if finish_report is closed:
+                    self.assertEqual(result.raw.read_bytes(), b"closed")
+                elif op == Operation.TEXTURED:
+                    self.assertIsNone(result.raw)
+                else:
+                    self.assertEqual(result.raw.read_bytes(), b"native")
+                if op == Operation.TEXTURED:
+                    self.assertEqual(result.original.read_bytes(), b"native")
+                    self.assertEqual(result.preview, result.original)
+                    self.assertEqual(result.report["mesh_topology"], source["mesh_topology"])
+                elif finish_report is closed:
+                    self.assertEqual(result.report["mesh_topology"], closed["mesh_topology"])
+                    self.assertEqual(result.report["native_mesh_topology"], source["mesh_topology"])
+                saved = self.storage.open(result.preview.parent.name)
+                self.assertEqual((saved.raw, saved.preview, saved.original),
+                                 (result.raw, result.preview, result.original))
+
+    def test_native_closed_geometry_rejects_an_open_export(self):
+        with (patch("bark_and_bake.native_runner.shutil.which", return_value="/usr/bin/blender"),
+              patch("bark_and_bake.native_runner.subprocess.run") as run,
+              patch("bark_and_bake.native_runner.mesh_report",
+                    return_value={"mesh_topology": {"edge_watertight": False, "winding_conflicts": 0}})):
+            result = closed_geometry(self.root)
+        self.assertEqual(result["status"], "rejected")
+        self.assertIn("closed-edge", result["reason"])
+        self.assertEqual(run.call_args.kwargs["timeout"], 45)
 
     def test_native_vram_preflight_starts_no_engine_when_headroom_is_low(self):
         counter = self.root / "mem_info_vram_used"

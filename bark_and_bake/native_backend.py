@@ -108,6 +108,7 @@ class NativeWorker:
                 "gpu_working_mib": profile.texture_vram_mib if textured else profile.shape_vram_mib,
                 "host_working_mib": 12 * 1024,
                 "atlas": profile.atlas if textured else None,
+                "close_geometry": profile.family == "trellis",
             })
             runner = [sys.executable, "-u", "-m", "bark_and_bake.native_runner", str(record)]
             return supervised(f"Bark & Bake · {profile.name}", folder, runner), dict(os.environ)
@@ -127,13 +128,23 @@ class NativeWorker:
             destination = root / folder.name
             write_json(folder / "outputs.json", [str(staging)])
             staging.mkdir(mode=0o700)
-            mesh_name = "textured_mesh.glb" if textured else "white_mesh.glb"
-            shutil.copyfile(folder / "asset.glb", staging / mesh_name)
+            geometry = report.get("geometry_finish", {})
+            closed = geometry.get("status") == "closed"
+            if textured:
+                shutil.copyfile(folder / "asset.glb", staging / "textured_mesh.glb")
+            if closed or not textured:
+                source = "closed.glb" if closed else "asset.glb"
+                shutil.copyfile(folder / source, staging / "white_mesh.glb")
+            if closed and not textured:
+                report["native_mesh_topology"] = report["mesh_topology"]
+                report["native_number_of_faces"] = report["number_of_faces"]
+                report["mesh_topology"] = geometry["mesh_topology"]
+                report["number_of_faces"] = geometry["number_of_faces"]
             shutil.copyfile(folder / "reference.png", staging / "reference.png")
             write_json(staging / "generation_report.json", report)
             staging.rename(destination)
-            mesh = self.jobs.storage.owned_file(destination / mesh_name)
-            return Result(raw=None if textured else mesh, preview=mesh, original=mesh if textured else None,
-                          report=report, seed=seed)
+            raw = self.jobs.storage.owned_file(destination / "white_mesh.glb") if closed or not textured else None
+            original = self.jobs.storage.owned_file(destination / "textured_mesh.glb") if textured else None
+            return Result(raw=raw, preview=original or raw, original=original, report=report, seed=seed)
 
         return self.jobs.run(cancelled, progress, prepare, finish)

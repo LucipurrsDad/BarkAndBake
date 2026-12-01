@@ -89,7 +89,13 @@ class MainWindow:
                     notify_generation(title, monotonic() - started, error=str(error.__cause__ or error))
                 raise
             notify_generation(title, monotonic() - started, saved=result.original or result.raw)
-            return *self._result(result), result.seed, "Complete · backend worker resources reclaimed."
+            status = "Complete · backend worker resources reclaimed."
+            if finish := result.report.get("geometry_finish"):
+                if finish["status"] == "closed":
+                    status += " Closed geometry verified in the Geometry tab."
+                else:
+                    status += f" Closed geometry unavailable: {finish['reason']}"
+            return *self._result(result), result.seed, status
         return run
 
     def _opening(self, asset, session):
@@ -300,6 +306,8 @@ class MainWindow:
                         detail = (f"Experimental · {profile.resolution} shape/PBR field, {profile.atlas} atlas. "
                                   "Uses provided alpha or removes the background during generation. "
                                   "See Statistics for open edges and other mesh checks.")
+                        if profile.family == "trellis":
+                            detail += " Blender adds a separate closed mesh in Geometry when validation passes."
                     else:
                         detail = "Hunyuan shape and the configured 4K PBR paint worker."
                     return detail, gr.update(visible=profile is None), gr.update(visible=profile is None and cap.text_reference)

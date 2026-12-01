@@ -22,6 +22,8 @@ For each new native export, **Statistics → `mesh_topology`** reports open boun
 
 Both 4K textured exports completed on the built-in robot at seed 1234. Both had zero boundary edges, but neither passed the watertight edge test: TRELLIS.2 had 292 non-manifold edges and Pixal3D had 1,954. Both contained duplicate triangles. These results apply to that reference and seed.
 
+TRELLIS.2 now runs a 256-voxel CPU finishing pass with Blender (`blender` on `PATH`). **Generate shape** opens the accepted closed GLB by default. **Generate textured** keeps the native 4K PBR GLB in **Appearance** and saves the closed, untextured GLB separately in **Geometry**. Use the Geometry viewer's download button for the exact checked GLB; format conversion and optional simplification are separate operations. If Blender is unavailable or the repair fails validation, the native mesh is retained. **Statistics → `geometry_finish`** records whether the closed export was accepted. The check covers edges, vertex connectivity, winding, and positive volume; it is not a slicer or self-intersection test.
+
 ## Put your weights in `models/`
 
 The repo provides the frontend and setup scripts. Obtain all weights and runtimes separately. Initialize the local layout:
