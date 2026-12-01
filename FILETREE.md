@@ -31,6 +31,7 @@
 │   ├── reference.py                       # Image preparation and original procedural artwork
 │   ├── storage.py                         # Safe discovery and presentation of saved assets
 │   └── ui.py                              # Independent dark/orange Gradio workspace
+├── demo/assman/turntable.gif                # Original Assman showcase from release v0.001
 ├── docs/
 │   ├── application-architecture.md        # Application subsystems and process boundaries
 │   ├── application-install.md             # Launch, connect a backend and roll back

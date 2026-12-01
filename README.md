@@ -2,6 +2,20 @@
 
 This repository contains the **independently authored Bark & Bake Gradio frontend preview**, CPU-only reference preparation, supervision utilities, and reconstruction research for Hunyuan 3D 2.1. It does **not** bundle the Tencent-derived inference backend or model weights. The preparation CLI and frontend can start without Torch, ROCm, or model downloads; generation requires a separately installed, compatible Bark & Bake worker.
 
+## Dedicated to the Creation of Assman
+
+This project was originally undertaken to bring Assman to life for the upcoming Ballwood game. What began as an attempt to generate a sufficiently detailed pair of heroic buttocks evolved into a comprehensive effort to improve local 3D inference, memory efficiency, texture fidelity and ROCm compatibility.
+
+The Linux community gets a better inference pipeline because one developer refused to settle for inferior ass quality.
+
+**Built for Assman. Improved for everyone.**
+
+<p align="center">
+  <img src="demo/assman/turntable.gif" width="448" alt="A twelve-second, 360-degree studio turntable of the finalized Assman character">
+</p>
+
+**Assman** is the official demonstration: generated with Hunyuan3D and finished with additional agent-assisted Blender refinement. The shag eyebrows, torn spandex, trim, and final material assignments include authored work. The final model is not a raw model output. The [original demo archive](https://github.com/LucipurrsDad/BarkAndBake/releases/tag/v0.001) contains the GLB, Blender source, comparison image, and Unreal import guide under `demo/assman/`, plus the interactive viewer under `demo/viewer/`.
+
 ## Independent application preview
 
 This repository includes a modular, independently authored Gradio frontend that starts without inference models and connects to a separately installed **Bark & Bake-compatible** Hunyuan ROCm worker through its version-1 worker protocol. An unmodified upstream Tencent checkout is **not** sufficient. The frontend has been **published to GitHub `main` but has not replaced the existing installed desktop launcher**.

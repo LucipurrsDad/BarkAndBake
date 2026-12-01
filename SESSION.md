@@ -41,11 +41,13 @@
   `Notify` request with a 15-second timeout and `transient=false`.
 - Passed all 22 CPU tests and replayed the preview response for two previously
   affected saved textured assets, including their ray-evidence files.
+- Restored the original Assman dedication and turntable in the README, with
+  the full demo linked through the existing v0.001 release.
 
 ## Next
 
-- User to check Mini's full textured run and notification history in Model Lab.
-  Keep the branch local until the user approves publication.
+- User is testing Model Lab, including Pixal3D and TRELLIS.2. Keep the branch
+  local until the user approves publication.
 - Run the two native first-fit profiles separately with a reviewed alpha
   reference; full ROCm generation and peak resource use still need qualification.
 - Validate landmark or ray-driven correction on additional real assets with independent views before considering production integration.
