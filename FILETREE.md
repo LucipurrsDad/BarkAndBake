@@ -22,10 +22,12 @@
 │   ├── backends.py                        # Typed backend protocol and out-of-process Hunyuan adapter
 │   ├── controller.py                      # Session, reset and cancellation ownership
 │   ├── guarded_job.py                     # Shared subprocess, cleanup and worker lifecycle
+│   ├── legacy_dino.py                      # Worker-side DINOv2 checkpoint layout compatibility
 │   ├── model_library.py                   # Trusted local Hunyuan shape checkpoint discovery
 │   ├── models.py                          # Requests, results, capabilities and validation
 │   ├── native_backend.py                  # Per-request Pixal3D and TRELLIS.2 CLI adapter
 │   ├── native_runner.py                   # Scope/VRAM admission and native GLB validation
+│   ├── notifications.py                   # Frontend-owned desktop generation notices
 │   ├── reference.py                       # Image preparation and original procedural artwork
 │   ├── storage.py                         # Safe discovery and presentation of saved assets
 │   └── ui.py                              # Independent dark/orange Gradio workspace

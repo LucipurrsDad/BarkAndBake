@@ -3,15 +3,17 @@
 """An independently designed Gradio workspace, with model-free callbacks."""
 
 from pathlib import Path
+from time import monotonic
 
 import gradio as gr
 
 from bark_and_bake.controller import Session, SessionController
 from bark_and_bake.model_library import ModelLibrary
 from bark_and_bake.models import (
-    BackendError, ExportRequest, FinishingRequest, GenerationRequest, MaterialRequest, Operation, PaintSettings,
-    ShapeSettings,
+    BackendError, Cancelled, ExportRequest, FinishingRequest, GenerationRequest, MaterialRequest, Operation,
+    PaintSettings, ShapeSettings,
 )
+from bark_and_bake.notifications import notify_generation
 from bark_and_bake.reference import example_reference, key_image
 from hy3dpaint.host_memory import MIB, desktop_reserve, estimate_stages, host_sample
 from hy3dpaint.residency import status
@@ -48,7 +50,8 @@ class MainWindow:
 
     @staticmethod
     def _result(result):
-        return result.preview, result.raw, result.report, result.original, result.package, list(result.rays)
+        evidence = [str(path) for path in result.rays]
+        return result.preview, result.raw, result.report, result.original, result.package, evidence
 
     def _run(self, session, request, progress):
         try:
@@ -75,7 +78,15 @@ class MainWindow:
                     prompt or None, (front, back, left, right) if self.cap.multi_view else (None,) * 4,
                     local_model or None,
                 )
-            result = self._run(session, request, progress)
+            started = monotonic()
+            title = request.name.strip() or ("Textured asset" if op == Operation.TEXTURED else "Geometry asset")
+            try:
+                result = self._run(session, request, progress)
+            except gr.Error as error:
+                if not isinstance(error.__cause__, Cancelled):
+                    notify_generation(title, monotonic() - started, error=str(error.__cause__ or error))
+                raise
+            notify_generation(title, monotonic() - started, saved=result.original or result.raw)
             return *self._result(result), result.seed, "Complete · backend worker resources reclaimed."
         return run
 
@@ -315,7 +326,7 @@ class MainWindow:
             assets = [preview, geometry, report, original, package, ray_files]
             for button, op in ((shape_btn, Operation.SHAPE), (paint_btn, Operation.TEXTURED)):
                 button.click(self._generation_callback(op), generation_inputs, [*assets, seed, workflow],
-                             api_name=f"generate_{op.value}", concurrency_limit=8).success(
+                              api_name=f"generate_{op.value}", concurrency_limit=8).then(
                                  refresh, outputs=reload_targets, queue=False, api_visibility="private",
                              )
             open_saved.click(self._opening, [saved, session], assets, api_name="open_saved")

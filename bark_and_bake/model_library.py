@@ -6,6 +6,25 @@ from pathlib import Path
 import re
 
 
+def stage_legacy_config(checkpoint: Path, job: Path) -> Path | None:
+    """Use the current worker's import paths without editing downloaded files."""
+    def target(match):
+        name = match[2]
+        if name == b"models.SingleImageEncoder":
+            return match[1] + b"bark_and_bake.legacy_dino.single_image_encoder"
+        return match[1] + b"hy3dshape." + name
+
+    source = (checkpoint / "config.yaml").read_bytes()
+    config = re.sub(rb"""(?m)^([ \t]*target:[ \t]*['"]?)hy3dgen\.shapegen\.([\w.]+)""", target, source)
+    if config == source:
+        return None
+    folder = job / checkpoint.parent.name / checkpoint.name
+    folder.mkdir(mode=0o700, parents=True)
+    (folder / "config.yaml").write_bytes(config)
+    (folder / "model.fp16.ckpt").symlink_to(checkpoint / "model.fp16.ckpt")
+    return folder
+
+
 class ModelLibrary:
     def __init__(self, root: Path):
         self.root = root.expanduser().resolve(strict=True)

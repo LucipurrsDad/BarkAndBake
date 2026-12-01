@@ -61,6 +61,8 @@ models/
 
 Click **Refresh models** and choose the folder under **Backend**. The main Hunyuan entry uses the worker's configured default path. The local Hunyuan route switches shape weights only; it uses the same Hunyuan 2.1 PBR paint worker. The app checks both files locally before each job; architecture compatibility is verified by the worker on load. Use checkpoint/config pairs from sources you trust. Symlink aliases and arbitrary uploads are excluded. The worker interprets `mv` anywhere in the model root as multi-view, so use library/model root names without that substring.
 
+Keep Mini's original `config.yaml`. The app stages a worker-compatible config for the job. Mini's legacy `hy3dgen.shapegen` targets use the worker's `hy3dshape` imports, and the legacy DINOv2 encoder's fused SwiGLU tensors are split on load when required by the installed Transformers version. The original config and checkpoint stay intact.
+
 The model change uses the existing disposable worker and the same RAM limits, desktop GPU budget, shared lease, and cleanup checks. Even with a separate port, keep heavyweight tests sequential. The worker records the resolved shape checkpoint path and the configured paint model in the generation report.
 
 ## Which models to try

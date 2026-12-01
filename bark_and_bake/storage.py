@@ -51,6 +51,14 @@ class AssetStorage:
             raise ValueError("The saved asset is unavailable.")
         raw, textured = (self.owned_file(path) if path.is_file() else None for path in
                          (directory / "white_mesh.glb", directory / "textured_mesh.glb"))
+        if textured is None and (directory / "textured_mesh.obj").is_file():
+            # A user can rename the exported GLB and keep the rest of the bake.
+            candidates = [path for path in directory.iterdir()
+                          if path.suffix.lower() == ".glb" and not path.name.startswith(".")
+                          and path.name not in {"white_mesh.glb", "white_mesh_original.glb"}
+                          and path.is_file() and not path.is_symlink()]
+            if len(candidates) == 1:
+                textured = self.owned_file(candidates[0])
         if raw is None and textured is None:
             raise ValueError("The saved directory has no published mesh.")
         title = self.report(directory).get("asset_name")
@@ -70,6 +78,8 @@ class AssetStorage:
     def verify_textured_input(self, asset: SavedAsset, *, needs_reference: bool = False) -> None:
         if asset.textured is None:
             raise ValueError("Choose a saved textured asset.")
+        if asset.textured.name != "textured_mesh.glb":
+            raise ValueError("This worker operation requires the original filename textured_mesh.glb.")
         try:
             self.owned_file(asset.directory / "textured_mesh.obj")
             if needs_reference:
@@ -91,6 +101,17 @@ class AssetStorage:
                 continue
         return [(label, asset_id) for _, label, asset_id in sorted(assets, reverse=True)]
 
+    def ray_evidence(self, directory: Path) -> tuple[Path, ...]:
+        names = ("ray_refinement.json", "ray_comparison.png", "ray_before_after.png",
+                 "ray_comparison.npz", "ray_comparison_after.npz", "white_mesh_original.glb")
+        files = []
+        for name in names:
+            try:
+                files.append(self.owned_file(directory / name))
+            except (OSError, ValueError):
+                continue  # Optional evidence cannot prevent opening the mesh.
+        return tuple(files)
+
     def open(self, asset_id: str) -> Result:
         asset = self.lookup(asset_id)
         report = self.report(asset.directory)
@@ -99,6 +120,7 @@ class AssetStorage:
         return Result(
             raw=asset.raw, preview=self.owned_file(candidate) if candidate.is_file() else asset.textured or asset.raw,
             original=asset.textured, package=self.owned_file(package) if package.is_file() else None, report=report,
+            rays=self.ray_evidence(asset.directory),
         )
 
     def name_geometry(self, result: Result, name: str) -> None:

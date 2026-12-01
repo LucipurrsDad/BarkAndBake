@@ -1,6 +1,6 @@
 # Public source status
 
-**Build stage:** Separate Model Lab with Mini, Pixal3D and TRELLIS.2 prepared for testing. The installed standalone preview remains in use.
+**Build stage:** Separate Model Lab ready for local testing at port 7872. The installed standalone preview remains in use.
 
 ## Completed
 
@@ -32,12 +32,22 @@
   launcher, model setup and checksum scripts, and guarded native adapters.
 - Passed 19 CPU tests and confirmed the local launcher serves all four
   backend choices without opening a GPU device or submitting a worker.
+- Fixed Gradio delivery of ray evidence and included it when reopening a save.
+  Saved assets can also recover a uniquely renamed original textured GLB.
+- Added a job-local Mini config translation and DINOv2 checkpoint load hook.
+  Verified a real Mini ROCm shape run, GLB delivery, ray downloads and worker
+  reclamation. The original checkpoint and installed runtime are unchanged.
+- Moved generation notices into the frontend and verified a live Plasma
+  `Notify` request with a 15-second timeout and `transient=false`.
+- Passed all 22 CPU tests and replayed the preview response for two previously
+  affected saved textured assets, including their ray-evidence files.
 
 ## Next
 
-- Once the existing workload ends, test Mini as shape-only. Run the two native
-  first-fit profiles separately with a reviewed alpha reference; full ROCm
-  generation and peak resource use still need qualification.
+- User to check Mini's full textured run and notification history in Model Lab.
+  Keep the branch local until the user approves publication.
+- Run the two native first-fit profiles separately with a reviewed alpha
+  reference; full ROCm generation and peak resource use still need qualification.
 - Validate landmark or ray-driven correction on additional real assets with independent views before considering production integration.
 - Broaden frontend preview testing to more ROCm configurations. Any future
   integrated backend distribution needs a separate license and asset review.

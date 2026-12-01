@@ -13,7 +13,7 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 from PIL import Image
 
 from bark_and_bake.guarded_job import GuardedJobs, supervised
-from bark_and_bake.model_library import ModelLibrary
+from bark_and_bake.model_library import ModelLibrary, stage_legacy_config
 from bark_and_bake.models import (
     BackendError, Capabilities, ExportRequest, FinishingRequest, GenerationRequest,
     MaterialRequest, Operation, Request, Result,
@@ -159,18 +159,15 @@ class HunyuanWorker:
                 value = value.get("value")
             return self.storage.owned_file(value, optional=True)
 
-        def rays(raw):
-            names = ("ray_refinement.json", "ray_comparison.png", "ray_before_after.png",
-                     "ray_comparison.npz", "ray_comparison_after.npz", "white_mesh_original.glb")
-            return tuple(path(raw.parent / name) for name in names if (raw.parent / name).is_file())
-
         if operation == Operation.TEXTURED:
             original = path(values[5])
             raw = path(original.parent / "white_mesh.glb")
-            return Result(raw, path(values[1]), original, path(values[6]), values[3], int(values[4]), rays=rays(raw))
+            return Result(raw, path(values[1]), original, path(values[6]), values[3], int(values[4]),
+                          rays=self.storage.ray_evidence(raw.parent))
         if operation == Operation.SHAPE:
             raw = path(values[0])
-            return Result(raw=raw, preview=raw, report=values[2], seed=int(values[3]), rays=rays(raw))
+            return Result(raw=raw, preview=raw, report=values[2], seed=int(values[3]),
+                          rays=self.storage.ray_evidence(raw.parent))
         if operation == Operation.MATERIALS:
             return Result(preview=path(values[2]), package=path(values[3]), report=values[1])
         if operation == Operation.FINISHING:
@@ -218,13 +215,22 @@ class HunyuanWorker:
                  folder: Path | None = None) -> tuple[list[str], dict[str, str]]:
         config = self.config
         model_path, subfolder = (str(folder.parent), folder.name) if folder else (config.model_path, config.subfolder)
+        env = dict(os.environ)
+        if folder and (staged := stage_legacy_config(folder, request.parent)):
+            # Relative model path is resolved against this job's private model root.
+            model_path = staged.parent.name
+            env["HY3DGEN_MODELS"] = str(request.parent)
+            frontend = str(Path(__file__).resolve().parents[1])
+            env["PYTHONPATH"] = os.pathsep.join(filter(None, (env.get("PYTHONPATH"), frontend)))
+        if operation in (Operation.SHAPE, Operation.TEXTURED):
+            # These notices are dispatched by the frontend once the result is ready.
+            env["HUNYUAN_NOTIFY"] = "0"
         worker = [
             "/usr/bin/env", "-C", str(config.entrypoint.parent),
             str(config.python), "-u", str(config.entrypoint), "--cache-path", str(self.storage.root),
             "--model_path", model_path, "--subfolder", subfolder,
             *config.flags, "--worker-request", str(request),
         ]
-        env = dict(os.environ)
         env.setdefault("MIOPEN_FIND_MODE", "FAST")
         env["OPENBLAS_NUM_THREADS"] = os.environ.get("HUNYUAN_BLAS_THREADS", "1")
         for variable in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "NUMBA_NUM_THREADS", "OPENCV_FOR_THREADS_NUM"):

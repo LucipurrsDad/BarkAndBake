@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """CPU-only contract tests: no weights, GPU, backend install or systemd required."""
 
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from io import BytesIO
@@ -16,6 +17,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
+from gradio.state_holder import SessionState
 from PIL import Image
 
 from bark_and_bake.application import Application
@@ -29,6 +31,7 @@ from bark_and_bake.models import (
 from bark_and_bake.reference import bark_animation, key_image
 from bark_and_bake.native_backend import NativeWorker, PROFILES
 from bark_and_bake.native_runner import execute as run_native, mesh_report
+from bark_and_bake.notifications import notify_generation
 from bark_and_bake.storage import AssetStorage
 from bark_and_bake.ui import MainWindow
 from hy3dpaint.host_memory import GIB, HostSample, ResourceLimit, launch_limits
@@ -180,8 +183,6 @@ class ApplicationTests(unittest.TestCase):
                         self.assertEqual(client.get(f"/gradio_api/{route}{path}").status_code, 403)
 
     def test_gradio_api_and_disconnected_controls(self):
-        from gradio.state_holder import SessionState
-
         controller = SessionController(DisconnectedBackend(), self.storage)
         ui = MainWindow(controller, "test").build()
         endpoints = {dep["api_name"] for dep in ui.get_config_file()["dependencies"]}
@@ -191,6 +192,54 @@ class ApplicationTests(unittest.TestCase):
         self.assertNotEqual(SessionState(ui)[state_id].token, SessionState(ui)[state_id].token)
         with self.assertRaisesRegex(BackendError, "support"):
             controller.run(self.page, self.request, lambda *_: None)
+
+    def test_saved_asset_with_ray_evidence_postprocesses_in_gradio(self):
+        folder = self.storage.root / "saved"
+        folder.mkdir()
+        (folder / "white_mesh.glb").write_bytes(b"glTF")
+        (folder / "white_mesh_original.glb").write_bytes(b"glTF")
+        (folder / "textured_mesh.obj").touch()
+        (folder / "renamed.glb").write_bytes(b"glTF")
+        evidence = folder / "ray_refinement.json"
+        evidence.write_text("{}")
+        (folder / "ray_comparison.png").symlink_to(evidence)
+        window = MainWindow(self.controller, "test")
+        with patch.dict(os.environ, {"GRADIO_TEMP_DIR": str(self.root / "gradio")}):
+            ui = window.build()
+            ui.allowed_paths = [str(self.storage.root)]
+            saved = self.storage.open("saved")
+            self.assertEqual(saved.rays, (evidence, folder / "white_mesh_original.glb"))
+            self.assertFalse(self.storage.choices(textured_only=True))
+            for api in ("generate_textured", "open_saved"):
+                event = next(event for event in ui.fns.values() if event.api_name == api)
+                values = window._result(saved)
+                if api == "generate_textured":
+                    values += (1234, "Complete")
+                result = asyncio.run(ui.postprocess_data(event, values, SessionState(ui)))
+                self.assertEqual(result[0]["orig_name"], "renamed.glb")
+                self.assertEqual(result[1]["orig_name"], "white_mesh.glb")
+                self.assertEqual([file["orig_name"] for file in result[5]],
+                                 ["ray_refinement.json", "white_mesh_original.glb"])
+
+    def test_generation_notification_is_non_transient_and_best_effort(self):
+        with (patch.dict(os.environ, {"BARK_DESKTOP_ENTRY": "bark-and-bake-preview", "HUNYUAN_NOTIFY": "1"}),
+              patch("bark_and_bake.notifications.shutil.which", return_value="/usr/bin/notify-send"),
+              patch("bark_and_bake.notifications.subprocess.run") as send):
+            notify_generation("Mini <check>", 61, saved=self.storage.root / "saved/white_mesh.glb")
+            args = send.call_args.args[0]
+            self.assertIn("--hint=boolean:transient:false", args)
+            self.assertIn("--hint=string:desktop-entry:bark-and-bake-preview", args)
+            self.assertIn("--expire-time=15000", args)
+            self.assertEqual(args[-2], "Generation complete")
+            self.assertIn("Mini &lt;check&gt;\nElapsed: 1m 1s", args[-1])
+            self.assertEqual(send.call_count, 1)
+            send.side_effect = OSError("no desktop")
+            with self.assertLogs("bark_and_bake.notifications", level="WARNING"):
+                notify_generation("Mini", 1, error="Load failed")
+            self.assertEqual(send.call_args.args[0][-2], "Generation failed")
+            with patch.dict(os.environ, {"HUNYUAN_NOTIFY": "0"}):
+                notify_generation("Mini", 2)
+            self.assertEqual(send.call_count, 2)
 
     def test_missing_upscaler_fails_before_launch(self):
         entry = self.root / "gradio_app.py"
@@ -235,6 +284,36 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(library.choices(), [("Configured default", "")])
         with self.assertRaisesRegex(BackendError, "model.fp16.ckpt"):
             backend._model_folder(selected)
+
+    def test_legacy_checkpoint_stages_translated_config_for_this_job_only(self):
+        checkpoint = self.root / "models" / "hunyuan3d-2mini" / "hunyuan3d-dit-v2-mini"
+        checkpoint.mkdir(parents=True)
+        config = checkpoint / "config.yaml"
+        source = (b"model:\n  target: 'hy3dgen.shapegen.models.Hunyuan3DDiT'\n  note: hy3dgen.shapegen.example\n"
+                  b"conditioner:\n  target: hy3dgen.shapegen.models.SingleImageEncoder\n")
+        config.write_bytes(source)
+        weights = checkpoint / "model.fp16.ckpt"
+        weights.write_bytes(b"mock weights")
+        backend = HunyuanWorker(HunyuanConfig(self.root / "unused.py", Path("/usr/bin/python3"), None,
+                                             self.root / "art"), self.storage, self.root / "jobs")
+        job = backend.queue_root / "mini"
+        job.mkdir()
+        with (patch.dict(os.environ, {"BARK_WORKER_SCOPE": "test.scope", "HY3DGEN_MODELS": "/stock"}),
+              patch("bark_and_bake.guarded_job.current_cgroup", return_value=Path("/test.scope"))):
+            command, env = backend._command(Operation.TEXTURED, job / "request.json", checkpoint)
+            _, default_env = backend._command(Operation.SHAPE, job / "request.json")
+        self.assertEqual(command[command.index("--model_path") + 1], checkpoint.parent.name)
+        self.assertEqual(command[command.index("--subfolder") + 1], checkpoint.name)
+        self.assertEqual(env["HY3DGEN_MODELS"], str(job))
+        self.assertEqual(env["HUNYUAN_NOTIFY"], "0")
+        self.assertEqual(default_env["HY3DGEN_MODELS"], "/stock")
+        staged = job / checkpoint.parent.name / checkpoint.name
+        expected = source.replace(b"hy3dgen.shapegen.models.Hunyuan3DDiT", b"hy3dshape.models.Hunyuan3DDiT")
+        expected = expected.replace(b"hy3dgen.shapegen.models.SingleImageEncoder",
+                                    b"bark_and_bake.legacy_dino.single_image_encoder")
+        self.assertEqual((staged / "config.yaml").read_bytes(), expected)
+        self.assertEqual((staged / weights.name).readlink(), weights)
+        self.assertEqual(config.read_bytes(), source)
 
     def test_optional_library_appears_next_to_backend(self):
         root = self.root / "checkpoints"
