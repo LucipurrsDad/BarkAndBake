@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 from time import monotonic, sleep, time
 
-from hy3dpaint.host_memory import CGROUP_ROOT, MIB, ResourceLimit
+from hy3dpaint.host_memory import CGROUP_ROOT, GIB, MIB, ResourceLimit
 
 
 def runtime_directory():
@@ -55,26 +55,37 @@ def boot_id():
     return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
 
 
-def reclaimed(marker):
+def reclamation_issue(marker):
     if marker["boot"] != boot_id():
-        return True
+        return None
+    scope_present = False
     for scope in CGROUP_ROOT.glob(f"**/{marker['scope']}"):
         try:
             events = dict(line.split() for line in (scope / "cgroup.events").read_text().splitlines())
         except FileNotFoundError:
             continue
+        scope_present = True
         if events.get("populated") != "0":
-            return False
+            return "The previous worker scope still contains processes."
         try:
             stats = dict(line.split() for line in (scope / "memory.stat").read_text().splitlines())
         except FileNotFoundError:
             continue
         if int(stats.get("anon", 0)) + int(stats.get("shmem", 0)) > 64 * MIB:
-            return False
+            return "The previous worker scope still holds system RAM."
     latest = counters()
-    # The same PCI counter includes compositor buffers. Permit a small shift
-    # only after the worker cgroup itself has no processes or resident tensors.
-    return all(path in latest and latest[path] <= value + 768 * MIB for path, value in marker["vram"].items())
+    # PCI counters include desktop allocations. Allow a larger drift only after
+    # the scope is gone; admission still checks free VRAM using the new reading.
+    allowance = 768 * MIB if scope_present else GIB
+    for path, before in marker["vram"].items():
+        if path not in latest:
+            return "The previous GPU's PCI VRAM counter is unavailable."
+        increase = latest[path] - before
+        if increase > allowance:
+            above = (increase + MIB - 1) // MIB
+            return (f"Shared GPU usage is {above:,} MiB above its pre-job reading "
+                    f"({allowance // MIB:,} MiB allowed for desktop changes).")
+    return None
 
 
 def status():
@@ -89,8 +100,8 @@ def status():
             return "Heavyweight worker: another protected inference job is running."
         try:
             pending = read_marker(root / "bark-inference-reclamation.json")
-            if pending and not reclaimed(pending):
-                return "Heavyweight worker: waiting for the previous worker's RAM or VRAM reclamation."
+            if pending and (issue := reclamation_issue(pending)):
+                return f"Heavyweight worker: waiting for cleanup. {issue}"
         except (OSError, ResourceLimit):
             return "Heavyweight worker: reclamation could not be verified; new jobs are blocked."
         return "Heavyweight worker: **idle** — available for the next job."
@@ -113,9 +124,9 @@ def reservation(reason, *, wait=False, cancelled=None):
                     raise ResourceLimit("Another Bark & Bake supervisor or specialist already owns the heavyweight lock.") from error
                 cancelled.wait(.2)
         pending = read_marker(marker)
-        if pending and not reclaimed(pending):
+        if pending and (issue := reclamation_issue(pending)):
             if not wait:
-                raise ResourceLimit("The previous heavyweight worker has not reclaimed its RAM and VRAM.")
+                raise ResourceLimit(f"Previous worker cleanup is still pending. {issue}")
             verify_reclamation(marker)
         marker.unlink(missing_ok=True)
         write_json(owner, {"pid": os.getpid(), "reason": reason, "started_at": time()})
@@ -134,9 +145,9 @@ def verify_reclamation(marker, timeout=10):
     if pending is None:
         return
     deadline = monotonic() + timeout
-    while not reclaimed(pending):
+    while issue := reclamation_issue(pending):
         if monotonic() >= deadline:
-            raise ResourceLimit("Heavyweight scope did not reclaim RAM and PCI VRAM; the next worker is blocked.")
+            raise ResourceLimit(f"Could not verify worker cleanup; the next job is blocked. {issue}")
         sleep(.2)
     marker.unlink()
     print("Heavyweight worker exited; cgroup RAM and PCI VRAM reclamation verified.", flush=True)

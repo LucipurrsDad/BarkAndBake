@@ -37,7 +37,8 @@ from bark_and_bake.native_runner import closed_geometry, execute as run_native, 
 from bark_and_bake.notifications import notify_generation
 from bark_and_bake.storage import AssetStorage
 from bark_and_bake.ui import MainWindow
-from hy3dpaint.host_memory import GIB, HostSample, ResourceLimit, launch_limits
+from hy3dpaint.host_memory import GIB, MIB, HostSample, ResourceLimit, launch_limits
+from hy3dpaint.residency import reclamation_issue
 
 
 class ControllableBackend:
@@ -359,6 +360,34 @@ class ApplicationTests(unittest.TestCase):
                     else:
                         self.assertNotIn("native_steps", params)
 
+    def test_browser_generation_preferences_restore_choices_and_legacy_toggles(self):
+        self.fake.capabilities = Capabilities(frozenset({Operation.SHAPE, Operation.TEXTURED}), contour=True)
+        ui = MainWindow(self.controller, "test", library=ModelLibrary(self.root), native_choices=PROFILES).build()
+        restore = next(event.fn for event in ui.fns.values() if event.api_name == "restore_settings")
+
+        def settings(payload):
+            return {component.label: value for component, value in restore(payload).items()}
+
+        saved = settings({"backend": "", "seed": 4321, "randomize_seed": False, "trellis_steps": 20,
+                          "shape_steps": 51, "export_format": "obj"})
+        self.assertEqual(saved["Backend"]["value"], "")
+        self.assertEqual(saved["Seed"], 4321)
+        self.assertFalse(saved["Randomize seed"])
+        self.assertEqual(saved["TRELLIS.2 sampling steps"], 20)
+        self.assertEqual(saved["Shape steps"], 51)
+        self.assertEqual(saved["Format"], "obj")
+        self.assertNotIn("Reference", saved)
+
+        invalid = settings({"backend": "missing/checkpoint", "seed": -1, "trellis_steps": 15})
+        self.assertEqual(invalid["Backend"]["value"], "native:trellis2")
+        self.assertEqual(invalid["Seed"], 1234)
+        self.assertEqual(invalid["TRELLIS.2 sampling steps"], 12)
+
+        legacy = settings([True, False, True, True])
+        self.assertTrue(legacy["Contour refinement · Experimental"])
+        self.assertFalse(legacy["Fullscreen barking"])
+        self.assertFalse(legacy["Ray comparison · Experimental"])
+
     def test_native_options_route_per_request_and_keep_default(self):
         other = ControllableBackend()
         other.output = Result(preview=Path("native.glb"), original=Path("native.glb"))
@@ -509,6 +538,32 @@ class ApplicationTests(unittest.TestCase):
             self.assertNotIn("closing", str(too_small.exception))
             apps.assert_called_once()
             process.assert_not_called()
+
+    def test_reclamation_allows_bounded_desktop_drift_only_after_scope_removal(self):
+        scope = self.root / "bark-inference-test.scope"
+        scope.mkdir()
+        events = scope / "cgroup.events"
+        events.write_text("populated 1\n")
+        stats = scope / "memory.stat"
+        stats.write_text(f"anon {80 * MIB}\nshmem 0\n")
+        marker = {"boot": "current", "scope": scope.name, "vram": {"gpu": 2 * GIB}}
+        latest = {"gpu": 2 * GIB + 900 * MIB}
+        with (patch("hy3dpaint.residency.boot_id", return_value="current"),
+              patch("hy3dpaint.residency.CGROUP_ROOT", self.root),
+              patch("hy3dpaint.residency.counters", return_value=latest)):
+            self.assertIn("contains processes", reclamation_issue(marker))
+            events.write_text("populated 0\n")
+            self.assertIn("holds system RAM", reclamation_issue(marker))
+            stats.write_text("anon 0\nshmem 0\n")
+            self.assertIn("768 MiB allowed", reclamation_issue(marker))
+            events.unlink()
+            stats.unlink()
+            scope.rmdir()
+            self.assertIsNone(reclamation_issue(marker))
+            latest["gpu"] = 2 * GIB + 1100 * MIB
+            self.assertIn("1,100 MiB above", reclamation_issue(marker))
+            latest.clear()
+            self.assertIn("counter is unavailable", reclamation_issue(marker))
 
     def test_vram_diagnostics_group_app_clients_on_the_selected_gpu(self):
         pci = "0000:03:00.0"

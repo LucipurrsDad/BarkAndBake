@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """An independently designed Gradio workspace, with model-free callbacks."""
 
+from math import isfinite
 from pathlib import Path
 from time import monotonic
 
@@ -181,6 +182,24 @@ class MainWindow:
             detail += " Blender adds a separate closed mesh in Geometry when validation passes."
         return detail
 
+    @staticmethod
+    def _saved_value(component, value):
+        default = component.value
+        if component.interactive is False:
+            return default
+        if isinstance(component, gr.Checkbox):
+            return value if type(value) is bool else default
+        if isinstance(component, (gr.Dropdown, gr.Radio)):
+            return next((choice for _, choice in component.choices if choice == value), default)
+        if type(value) not in (int, float) or (isinstance(value, float) and not isfinite(value)):
+            return default
+        if isinstance(component, gr.Slider):
+            if not component.minimum <= value <= component.maximum:
+                return default
+            if component.step >= 1 and value != int(value):
+                return default
+        return value
+
     def build(self):
         cap = self.cap
         texturing = Operation.TEXTURED in cap.operations
@@ -188,8 +207,7 @@ class MainWindow:
         trellis_steps = None
         with gr.Blocks(title="Bark & Bake", analytics_enabled=False, delete_cache=(3600, 86400)) as ui:
             session = gr.State(value=lambda: Session(), delete_callback=self.controller.release)
-            preferences = gr.BrowserState([cap.barking, False, False, False], storage_key="bark-bake-workspace-v1",
-                                          secret=self.preferences_key)
+            preferences = gr.BrowserState({}, storage_key="bark-bake-workspace-v1", secret=self.preferences_key)
             introduction = "# Bark & Bake\nReference to mesh · local 3D workspace"
             if self.library is None:
                 introduction += f"  \n**Backend:** {self.controller.backend.name}"
@@ -343,13 +361,39 @@ class MainWindow:
                 local_model.change(show_backend, local_model, backend_controls,
                                    queue=False, api_visibility="private")
 
-            pref_controls = [bark, automatic, contour, rays]
-            pref_flags = [cap.barking, material_enabled and texturing, cap.contour, cap.ray_comparison]
-            ui.load(lambda values: [bool(value) and flag for value, flag in zip(values, pref_flags)],
-                    preferences, pref_controls, api_visibility="private", queue=False)
-            for checkbox in pref_controls:
-                checkbox.input(lambda *values: list(values), pref_controls, preferences,
-                               api_visibility="private", queue=False)
+            pref_controls = {
+                "seed": seed, "randomize_seed": randomize, "remove_background": background,
+                "shape_steps": steps, "guidance": guidance, "extraction_resolution": octree,
+                "decode_chunk_size": chunks, "paint_triangle_limit": paint_faces, "texture_steps": paint_steps,
+                "bark": bark, "automatic": automatic, "contour": contour, "rays": rays,
+                "contour_strength": strength, "contour_iterations": iterations,
+                "export_format": kind, "simplify_export": simplify, "export_texture": texture, "export_faces": faces,
+            }
+            if self.library is not None:
+                pref_controls["backend"] = local_model
+            if trellis_steps is not None:
+                pref_controls["trellis_steps"] = trellis_steps
+
+            def restore_settings(saved_settings):
+                if isinstance(saved_settings, list):
+                    saved_settings = dict(zip(("bark", "automatic", "contour", "rays"), saved_settings))
+                if not isinstance(saved_settings, dict):
+                    saved_settings = {}
+                values = {component: self._saved_value(component, saved_settings.get(name))
+                          for name, component in pref_controls.items()}
+                if self.library is not None:
+                    choices = self._model_choices()
+                    selected = saved_settings.get("backend")
+                    if not any(choice == selected for _, choice in choices):
+                        selected = choices[0][1]
+                    values[local_model] = gr.update(choices=choices, value=selected)
+                return values
+
+            ui.load(restore_settings, preferences, list(pref_controls.values()), api_visibility="private",
+                    queue=False, show_progress="hidden")
+            gr.on([component.input for component in pref_controls.values()], lambda **settings: settings,
+                  inputs_kwargs=pref_controls, outputs=preferences, queue=False, api_visibility="private",
+                  show_progress="hidden", trigger_mode="always_last")
 
             def refresh():
                 return (gr.update(choices=self.controller.storage.choices()),

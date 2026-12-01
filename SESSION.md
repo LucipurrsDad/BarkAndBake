@@ -91,6 +91,12 @@
   Passed all 30 CPU tests.
 - Updated the README to lead with the local bring-your-own-model workflow,
   with setup links, supported backends, and the upload-to-export steps.
+- Reproduced a completed Hunyuan job hidden by a reclamation check after its
+  scope exited. Allowed bounded desktop VRAM drift after scope removal and
+  added specific cleanup diagnostics. The completed GLB was intact.
+- Extended browser preferences to remember the backend, generation settings,
+  and export options, with defaults for missing models and support for the
+  earlier checkbox preferences.
 
 ## Next
 

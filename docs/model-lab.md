@@ -73,6 +73,8 @@ BARK_MODELS="$MODEL_LIBRARY" BARK_FRONTEND_PYTHON="$FRONTEND_PYTHON" \
 
 Omit `BARK_MODELS` to use the checkout's `models/` folder. The script uses port **7872** and separate saves and state. [Backend setup](application-install.md) explains the worker and optional `--hf-modules-cache`. Choose a backend before generating. Choices are per request; changing the menu doesn't load a model or change a job already submitted.
 
+Model Lab remembers your backend, generation settings, and export options in the current browser. If a saved backend or checkpoint is no longer available, it selects the current default. References, asset names, and open results are not part of these preferences.
+
 ## Add another compatible Hunyuan checkpoint
 
 Place its real `config.yaml` and `model.fp16.ckpt` files in a single folder at either depth:
