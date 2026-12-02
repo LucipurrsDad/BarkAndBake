@@ -10,6 +10,7 @@ if [[ "${1:-}" == "--help" ]]; then
     printf '%s\n' \
         'Use BARK_MODELS to override the local models folder (default: ./models).' \
         'Supply --backend-root, --backend-python, --real-esrgan and --native-cli.' \
+        'Optionally supply --trellis-detail-cli for the TRELLIS.2 Surface Detail preset.' \
         'See docs/model-lab.md for the weights and launch example.'
     exit 0
 fi

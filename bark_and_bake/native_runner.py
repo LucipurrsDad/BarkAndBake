@@ -24,6 +24,31 @@ from hy3dpaint.host_memory import MIB, ResourceLimit, required_worker_scope
 from hy3dpaint.residency import write_json
 
 
+RECOVERY_STATS = re.compile(r"  surface recovery: direct=(\d+) recovered=(\d+) weak=(\d+) unresolved=(\d+)")
+NORMAL_STATS = re.compile(r"  normal bake: (\d+) texels \((\d+) no facing shell hit within radius -> flat, "
+                          r"(\d+) hemisphere flips\) in [\d.]+s")
+
+
+def surface_detail_report(log_path, normal_map):
+    result = {"status": "unreported", "normal_map": normal_map}
+    with log_path.open(encoding="utf-8", errors="replace") as log:
+        for line in log:
+            line = line.rstrip("\n")
+            if match := RECOVERY_STATS.fullmatch(line):
+                direct, recovered, weak, unresolved = map(int, match.groups())
+                result.update(status="baked", texels={
+                    "direct": direct, "recovered": recovered, "weak": weak, "unresolved_before_inpaint": unresolved,
+                })
+            elif line == "  surface recovery: fallback":
+                # Counts may describe a rejected xatlas bake rather than the exported fallback.
+                result = {"status": "fallback", "normal_map": normal_map}
+            elif normal_map and (match := NORMAL_STATS.fullmatch(line)):
+                sampled, missed, flipped = map(int, match.groups())
+                result["normal_projection"] = {"sampled": sampled, "flat_fallback": missed,
+                                               "hemisphere_flips": flipped}
+    return result
+
+
 def amd_counter():
     devices = {path.resolve() for path in Path("/sys/class/drm").glob("card*/device/mem_info_vram_used")
                if path.with_name("vendor").read_text().strip() == "0x1002"}
@@ -137,6 +162,7 @@ def topology_report(vertices, faces):
 
 
 def mesh_report(path, atlas):
+    reports = {}
     with path.open("rb") as stream:
         magic, version, size = struct.unpack("<4sII", stream.read(12))
         length, kind = struct.unpack("<I4s", stream.read(8))
@@ -168,9 +194,20 @@ def mesh_report(path, atlas):
         if not triangles:
             raise ValueError("The native GLB has no valid triangle mesh.")
         if atlas:
-            pbr = data["materials"][primitives[0]["material"]]["pbrMetallicRoughness"]
-            for role in ("baseColorTexture", "metallicRoughnessTexture"):
-                image = data["images"][data["textures"][pbr[role]["index"]]["source"]]
+            primitive = primitives[0]
+            material = data["materials"][primitive["material"]]
+            pbr = material["pbrMetallicRoughness"]
+            maps = [pbr[role] for role in ("baseColorTexture", "metallicRoughnessTexture")]
+            normal = material.get("normalTexture")
+            if normal is not None:
+                tangents = read_accessor(stream, data, bin_start, bin_size,
+                                         primitive["attributes"]["TANGENT"], "VEC4", 4).reshape(-1, 4)
+                if len(tangents) != len(positions[0]) or not np.isfinite(tangents).all():
+                    raise ValueError("The native normal map needs one finite tangent per vertex.")
+                maps.append(normal)
+                reports["normal_map_size"] = atlas
+            for texture in maps:
+                image = data["images"][data["textures"][texture["index"]]["source"]]
                 view = data["bufferViews"][image["bufferView"]]
                 offset, length = view.get("byteOffset", 0), view["byteLength"]
                 if (image["mimeType"] != "image/png" or view.get("buffer", 0) != 0
@@ -182,7 +219,8 @@ def mesh_report(path, atlas):
                         raise ValueError("A native PBR map did not match the requested atlas size.")
                     map_image.verify()
     faces = np.concatenate(triangles)
-    return {"number_of_faces": len(faces), "mesh_topology": topology_report(np.concatenate(positions), faces)}
+    return {"number_of_faces": len(faces), "mesh_topology": topology_report(np.concatenate(positions), faces),
+            **reports}
 
 
 def closed_geometry(folder):
@@ -274,6 +312,8 @@ def execute(record, folder):
                 return child.returncode
         update(.92, "Check native mesh topology and material maps")
         report = mesh_report(folder / "asset.glb", record["atlas"])
+        if record.get("surface_detail"):
+            report["surface_detail"] = surface_detail_report(log_path, report.get("normal_map_size"))
         if record.get("close_geometry"):
             update(.95, "Close and verify separate TRELLIS.2 geometry")
             report["geometry_finish"] = closed_geometry(folder)

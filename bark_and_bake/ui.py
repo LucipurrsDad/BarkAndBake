@@ -27,12 +27,14 @@ from scripts.prepare_reference_key import MatteUnavailable
 
 class MainWindow:
     def __init__(self, controller: SessionController, preferences_key: str, *,
-                 dark: bool = True, library: ModelLibrary | None = None, native_choices=None):
+                 dark: bool = True, library: ModelLibrary | None = None, native_choices=None,
+                 native_detail_available: bool = False):
         self.controller = controller
         self.cap = controller.backend.capabilities
         self.preferences_key = preferences_key
         self.library = library
         self.native_choices = native_choices or {}
+        self.native_detail_available = native_detail_available
         self.theme = gr.themes.Soft(primary_hue="orange", secondary_hue="amber", neutral_hue="zinc",
                                     font=["system-ui", "sans-serif"])
         self.css = "" if not dark else """
@@ -68,7 +70,7 @@ class MainWindow:
     def _generation_callback(self, op):
         def run(image, name, steps, guidance, seed, octree, chunks, randomize, background, paint_faces,
                 paint_steps, automatic, contour, strength, iterations, rays, bark, prompt, front, back, left,
-                right, local_model, session, native_steps=None, progress=gr.Progress()):
+                right, local_model, session, native_steps=None, native_detail=False, progress=gr.Progress()):
             if self.library is not None and local_model is None:
                 raise gr.Error("Choose a backend before generating.")
             if local_model in self.native_choices:
@@ -76,6 +78,7 @@ class MainWindow:
                     op, image, name or "", ShapeSettings(seed=seed, randomize=randomize, remove_background=False),
                     barking=False, backend=local_model,
                     native_steps=native_steps if local_model == TRELLIS_BACKEND and op == Operation.TEXTURED else None,
+                    native_detail=native_detail if local_model == TRELLIS_BACKEND and op == Operation.TEXTURED else False,
                 )
             else:
                 request = GenerationRequest(
@@ -100,6 +103,11 @@ class MainWindow:
                     status += " Closed geometry verified in the Geometry tab."
                 else:
                     status += f" Closed geometry unavailable: {finish['reason']}"
+            if detail := result.report.get("surface_detail"):
+                if detail["status"] != "baked":
+                    status += " Surface recovery wasn't confirmed; check Statistics."
+                if detail["normal_map"] is None:
+                    status += " No normal map was exported."
             return *self._result(result), result.seed, status
         return run
 
@@ -207,6 +215,7 @@ class MainWindow:
         texturing = Operation.TEXTURED in cap.operations
         material_enabled = Operation.MATERIALS in cap.operations
         trellis_steps = None
+        trellis_detail = None
         with gr.Blocks(title="Bark & Bake", analytics_enabled=False, delete_cache=(3600, 86400)) as ui:
             session = gr.State(value=lambda: Session(), delete_callback=self.controller.release)
             preferences = gr.BrowserState({}, storage_key="bark-bake-workspace-v1", secret=self.preferences_key)
@@ -270,6 +279,13 @@ class MainWindow:
                                 info="For Generate textured. Changes both geometry and material sampling.",
                                 visible=initial_profile is self.native_choices[TRELLIS_BACKEND],
                             )
+                            if self.native_detail_available:
+                                trellis_detail = gr.Checkbox(
+                                    False, label="TRELLIS.2 Surface Detail · Experimental",
+                                    info="For Generate textured: retain more faces, recover sparse PBR samples, "
+                                         "and bake a normal map. Requires 14 GiB of admitted worker RAM.",
+                                    visible=initial_profile is self.native_choices[TRELLIS_BACKEND],
+                                )
                         with gr.Group(visible=initial_profile is None) as hunyuan_options:
                             with gr.Row():
                                 background = gr.Checkbox(True, label="Remove background")
@@ -350,15 +366,14 @@ class MainWindow:
 
             if self.library is not None:
                 backend_controls = [model_detail, hunyuan_options, prompt]
-                if trellis_steps is not None:
-                    backend_controls.append(trellis_steps)
+                trellis_controls = [control for control in (trellis_steps, trellis_detail) if control is not None]
+                backend_controls.extend(trellis_controls)
 
                 def show_backend(selected):
                     profile = self.native_choices.get(selected)
                     updates = [self._backend_detail(profile), gr.update(visible=profile is None),
                                gr.update(visible=profile is None and cap.text_reference)]
-                    if trellis_steps is not None:
-                        updates.append(gr.update(visible=selected == TRELLIS_BACKEND))
+                    updates.extend(gr.update(visible=selected == TRELLIS_BACKEND) for _ in trellis_controls)
                     return updates
 
                 local_model.change(show_backend, local_model, backend_controls,
@@ -376,6 +391,8 @@ class MainWindow:
                 pref_controls["backend"] = local_model
             if trellis_steps is not None:
                 pref_controls["trellis_steps"] = trellis_steps
+            if trellis_detail is not None:
+                pref_controls["trellis_detail"] = trellis_detail
 
             def restore_settings(saved_settings):
                 if isinstance(saved_settings, list):
@@ -416,6 +433,8 @@ class MainWindow:
                 inputs = generation_inputs
                 if op == Operation.TEXTURED and trellis_steps is not None:
                     inputs = [*inputs, trellis_steps]
+                    if trellis_detail is not None:
+                        inputs.append(trellis_detail)
                 button.click(self._generation_callback(op), inputs, [*assets, seed, workflow],
                               api_name=f"generate_{op.value}", concurrency_limit=8).then(
                                  refresh, outputs=reload_targets, queue=False, api_visibility="private",

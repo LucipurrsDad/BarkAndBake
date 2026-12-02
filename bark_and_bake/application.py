@@ -21,19 +21,23 @@ from bark_and_bake.ui import MainWindow
 
 class Application:
     def __init__(self, store: Path, state: Path, config: HunyuanConfig | None, *,
-                 dark: bool = True, library: ModelLibrary | None = None, native_cli: Path | None = None):
+                 dark: bool = True, library: ModelLibrary | None = None, native_cli: Path | None = None,
+                 trellis_detail_cli: Path | None = None):
         self.storage = AssetStorage(store)
         self.state = state
         self.state.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.hunyuan = HunyuanWorker(config, self.storage, self.state / "jobs", library) if config else None
         self.backend = self.hunyuan or DisconnectedBackend()
         self.native_choices = {}
+        self.native_detail_available = False
         if native_cli:
             if not self.hunyuan or not library or config.multi_view or not config.texturing:
                 raise ValueError("Native backends require a model library and a single-view Hunyuan paint worker.")
-            native = NativeWorker(native_cli, library.root / "native", self.hunyuan.jobs)
+            native = NativeWorker(native_cli, library.root / "native", self.hunyuan.jobs,
+                                  detail_executable=trellis_detail_cli)
             self.backend = BackendRouter(self.hunyuan, {key: native for key in PROFILES})
             self.native_choices = PROFILES
+            self.native_detail_available = native.detail_available
         self.controller = SessionController(self.backend, self.storage)
         self.dark = dark
         self.library = library
@@ -81,7 +85,7 @@ class Application:
                 preference_key.touch(mode=0o600)
                 preference_key.write_text(token_hex(32))
             window = MainWindow(self.controller, preference_key.read_text(), dark=self.dark, library=self.library,
-                                native_choices=self.native_choices)
+                                 native_choices=self.native_choices, native_detail_available=self.native_detail_available)
             app = self.web_app(window)
             try:
                 uvicorn.run(app, host=host, port=port, access_log=False)

@@ -75,8 +75,12 @@ class NativeProgress:
                     self._show(end, following)
                     self.sampling = None
         elif self.stage == 7 and self.textured:
-            if line.startswith(b"uv_bake:") and b"components" in line:
+            if line.startswith(b"normal map: BVH"):
+                self._show(.87, "Prepare the dense surface for normal baking")
+            elif line.startswith(b"uv_bake:") and b"components" in line:
                 self._show(.88, "Unwrap UVs and bake the atlas")
+            elif line.startswith(b"surface recovery: direct="):
+                self._show(.89, "Bake surface normals and finish material maps")
             elif line.startswith((b"uv_bake: atlas", b"uv_chart_project: atlas", b"uv_box_project: atlas")):
                 self._show(.90, "Encode textures and write the GLB")
 

@@ -39,6 +39,39 @@ Under **Advanced settings → TRELLIS.2 sampling steps**, choose any whole numbe
 
 If a native job cannot start because VRAM is occupied, the error shows current free GPU memory, the worker and desktop budgets, and the largest visible GPU users when Linux exposes per-app estimates. If the preset exceeds total GPU memory with the reserve, the error reports that capacity limit instead.
 
+## TRELLIS.2 Surface Detail experiments
+
+Install the optional patched runtime and open **Advanced settings → TRELLIS.2 Surface Detail · Experimental** before choosing **Generate textured**. It defaults off and uses the same sampling slider, seed, 1024 geometry/PBR fields, and lossless 4K atlas as the standard run. The separate patched CLI runs only when this option is enabled.
+
+- **Retain more geometry.** The quadric simplifier targets 450,000 faces instead of 300,000; Statistics reports the actual output count. A geometry-derived tangent-space normal map carries detail from the dense remeshed shell into the textured GLB. It does not infer normals from RGB.
+- **Recover weak material samples.** Confident sparse PBR samples are kept. For weakly supported texels, the baker searches up to three field voxels for a similarly facing source triangle and tests that point and a half-voxel inside it. Sampling retains the decoder's RGB, metallic, roughness and alpha together. The xatlas pack also leaves more room between charts.
+- **Audit the result.** Statistics lists direct, recovered, weak, and unresolved texels before the existing inpaint, plus normal projection misses. If xatlas fails, a valid fallback export is marked as such. The preset requires at least 14 GiB of admitted worker RAM and the usual GPU budget; actual RAM usage and running time vary.
+
+A user reported visibly better detail without a noticeable slowdown. A saved pair with the same reference, seed and 20 sampling steps produced **276,748 → 407,684 faces** (+47%). Worker time was **15:00 → 16:12**, and peak worker RAM was **7.3 → 15.4 GiB** for that pair. The detailed export recovered about 3.5 million texels before inpainting. These are single-pair measurements.
+
+TRELLIS.2's reference path uses DINOv3 at 512 and 1024, cascaded shape latents and a sparse PBR field guided by the shape decoder. The atlas cannot recreate detail the latent never captured. See the [official pipeline](https://github.com/microsoft/TRELLIS.2/blob/main/trellis2/pipelines/trellis2_image_to_3d.py) and the [native port's dense-texture notes](https://github.com/pwilkin/trellis.cpp/issues/22). The v0.8.1 port's 1536 cascade can fall back to 1024 and the 1024 floor can exceed the requested token budget; sparse decoder streaming already exists. Qualify higher capture resolution separately against real peak RAM/VRAM rather than bumping the atlas or allowing silent fallback.
+
+The native baker samples a 3D field rather than blending generated camera views, so Hunyuan's camera schedule and view re-paint are not direct ports. [Newer `trellis.cpp` multi-view conditioning](https://github.com/pwilkin/trellis.cpp/commit/a069eaeb7) accepts real views with known angles and changes inference cost. For single-image inputs the initial geometry experiment used ray depth and silhouette as diagnostics against the dense shell; an independently aligned reference is still needed before using rays to move contours. The separate experimental material reconstruction tab can already take an uploaded single-atlas GLB.
+
+### Build and test the optional runtime
+
+The [Surface Detail patch](../patches/trellis-v0.8.1-surface-detail.patch) applies to `trellis.cpp` v0.8.1 (`c0bed38c1578f7e36e3e50c8ff1e38fa0d47583f`). It backports the upstream [face target](https://github.com/pwilkin/trellis.cpp/commit/9abb07c68) and [normal map](https://github.com/pwilkin/trellis.cpp/commit/b5e1dd778) with their MIT notice. It uses the same GGUF weights.
+
+```sh
+# From the Bark & Bake checkout; example for RX 9070 XT with ROCm in /opt/rocm.
+git clone --branch v0.8.1 --recurse-submodules https://github.com/pwilkin/trellis.cpp.git trellis-surface-detail
+git -C trellis-surface-detail apply "$PWD/patches/trellis-v0.8.1-surface-detail.patch"
+cmake -S trellis-surface-detail -B trellis-surface-detail/build -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/opt/rocm \
+  -DCMAKE_C_COMPILER=/opt/rocm/llvm/bin/clang -DCMAKE_CXX_COMPILER=/opt/rocm/llvm/bin/clang++ \
+  -DGGML_HIP=ON -DCMAKE_HIP_ARCHITECTURES=gfx1201 -DAMDGPU_TARGETS=gfx1201 -DTRELLIS_WEBP=OFF
+cmake --build trellis-surface-detail/build --target trellis-cli
+```
+
+Pass `--trellis-detail-cli "$PWD/trellis-surface-detail/build/trellis-cli"` to the Model Lab launcher. Keep `--native-cli` pointing at the existing runtime for the standard paths.
+
+The local tests built the ROCm CLI, passed the sparse PBR, tangent-frame and UV preset controls, and booted the frontend on a separate port without loading model weights. On a procedural engraved panel, CPU 4K replay recovered 3,653,266 target texels and recorded 1,747,524 still unresolved before inpaint. Both exports kept the same mesh, and the detail GLB checked with three embedded 4K PNGs. In a separate pair of CPU decimation runs from a 522,242-face panel, the 300k and 450k targets retained 298,628 and 428,408 faces. Five orthographic ray comparisons kept the panel silhouette and roughly halved depth RMSE against the dense source. These controls isolate the bake and decimation; they do not measure real-image capture quality or time on complex generated meshes.
+
 ## Put your weights in `models/`
 
 The repo provides the frontend and setup scripts. Obtain all weights and runtimes separately; see the [attribution and license inventory](application-licenses.md#separately-installed-models-and-runtimes). Initialize the local layout:

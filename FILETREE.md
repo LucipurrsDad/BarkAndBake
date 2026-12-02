@@ -15,6 +15,8 @@
 ├── SESSION.md                             # Public source and research status
 ├── LICENSES/GPL-3.0-only.txt              # License for standalone code with SPDX headers
 ├── requirements-app.txt                   # CPU frontend dependency constraints
+├── patches/
+│   └── trellis-v0.8.1-surface-detail.patch  # Optional native bake, face-budget and normal-map changes
 ├── bark_and_bake/
 │   ├── __init__.py                         # Independent application package
 │   ├── __main__.py                         # Guarded command-line startup and backend configuration

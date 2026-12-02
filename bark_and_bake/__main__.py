@@ -21,6 +21,7 @@ def main() -> None:
     parser.add_argument("--backend-subfolder", default="hunyuan3d-dit-v2-1")
     parser.add_argument("--model-library", type=Path, help="Local directory of trusted single-view Hunyuan shape checkpoints.")
     parser.add_argument("--native-cli", type=Path, help="Separately installed ROCm build of trellis-cli.")
+    parser.add_argument("--trellis-detail-cli", type=Path, help="Optional patched trellis-cli for Surface Detail only.")
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--enable-text-reference", action="store_true")
     parser.add_argument("--shape-only-backend", action="store_true")
@@ -60,6 +61,8 @@ def main() -> None:
             parser.error("Use a dedicated model library outside application state and saves.")
     if args.native_cli and (not library or args.shape_only_backend):
         parser.error("--native-cli requires --model-library with a single-view Hunyuan paint worker.")
+    if args.trellis_detail_cli and not args.native_cli:
+        parser.error("--trellis-detail-cli requires --native-cli.")
     backend = None
     if args.backend_root:
         root = args.backend_root.expanduser().resolve()
@@ -79,7 +82,9 @@ def main() -> None:
         )
     try:
         native_cli = args.native_cli.expanduser().resolve() if args.native_cli else None
-        Application(saves, state, backend, library=library, native_cli=native_cli).run("127.0.0.1", args.port)
+        detail_cli = args.trellis_detail_cli.expanduser().resolve() if args.trellis_detail_cli else None
+        Application(saves, state, backend, library=library, native_cli=native_cli,
+                    trellis_detail_cli=detail_cli).run("127.0.0.1", args.port)
     except (OSError, RuntimeError, ValueError) as error:
         parser.exit(1, f"Bark & Bake: {error}\n")
 

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import subprocess
 import sys
 
 from bark_and_bake.guarded_job import GuardedJobs, supervised
@@ -43,6 +44,8 @@ TRELLIS_MIN_STEPS = 12
 TRELLIS_MAX_STEPS = 64
 TRELLIS_DEFAULT_STEPS = 20
 MAX_TOKENS = 12288
+DETAIL_FACES = 450_000
+DETAIL_FLAGS = ("--surface-recovery", "--faces", "--normal-map")
 
 
 def is_gguf(path: Path) -> bool:
@@ -57,21 +60,33 @@ class NativeWorker:
     name = "trellis.cpp · ROCm"
     capabilities = Capabilities(frozenset({Operation.SHAPE, Operation.TEXTURED}))
 
-    def __init__(self, executable: Path, models: Path, jobs: GuardedJobs):
+    def __init__(self, executable: Path, models: Path, jobs: GuardedJobs, *, detail_executable: Path | None = None):
         self.executable = executable
+        self.detail_executable = detail_executable or executable
         self.models = models
         self.jobs = jobs
+        self.detail_available = self._supports_detail()
 
-    def _check_installation(self, profile, textured):
-        if not self.executable.is_file() or not os.access(self.executable, os.X_OK):
+    def _supports_detail(self):
+        try:
+            result = subprocess.run([str(self.detail_executable), "--help"], capture_output=True, check=True, timeout=3)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        usage = result.stdout + result.stderr
+        return all(flag.encode() in usage for flag in DETAIL_FLAGS)
+
+    def _check_installation(self, profile, textured, *, detail=False):
+        executable = self.detail_executable if detail else self.executable
+        if not executable.is_file() or not os.access(executable, os.X_OK):
             raise BackendError("The separately installed ROCm trellis-cli executable is missing.")
         required = SHARED + profile.required + ((profile.paint, "tex_dec.gguf") if textured else ())
         for name in required:
             if not is_gguf(self.models / name):
                 raise BackendError(f"Missing or invalid {name}. See the native model library setup.")
 
-    def _command(self, profile, seed, folder, textured, background, *, steps=FIXED_NATIVE_STEPS):
-        args = [str(self.executable), str(folder / "reference.png"), str(folder / "asset.glb"),
+    def _command(self, profile, seed, folder, textured, background, *, steps=FIXED_NATIVE_STEPS, detail=False):
+        executable = self.detail_executable if detail else self.executable
+        args = [str(executable), str(folder / "reference.png"), str(folder / "asset.glb"),
                 "--models", str(self.models), "--model", profile.family, "--backend", "ROCm",
                 "--gpu", "0", "--require-gpu", "--sched", "off", "--threads", "4",
                 "--seed", str(seed), "--steps", str(steps), "--res", str(profile.resolution),
@@ -81,6 +96,8 @@ class NativeWorker:
             args += ["--tex-res", str(profile.resolution), "--atlas", str(profile.atlas), "--webp", "off"]
         else:
             args.append("--no-texture")
+        if detail:
+            args += ["--surface-recovery", "--faces", str(DETAIL_FACES), "--normal-map", "on"]
         return args
 
     def run(self, request: GenerationRequest, cancelled, progress):
@@ -92,6 +109,11 @@ class NativeWorker:
         if request.image is None:
             raise BackendError("Upload a reference image for this native model.")
         textured = request.operation == Operation.TEXTURED
+        detail = request.native_detail
+        if type(detail) is not bool:
+            raise ValueError("TRELLIS.2 Surface Detail must be on or off.")
+        if detail and (request.backend != TRELLIS_BACKEND or not textured or not self.detail_available):
+            raise BackendError("Surface Detail requires Generate textured with the patched TRELLIS.2 CLI.")
         steps = FIXED_NATIVE_STEPS
         if request.backend == TRELLIS_BACKEND and textured:
             selected = TRELLIS_DEFAULT_STEPS if request.native_steps is None else request.native_steps
@@ -106,30 +128,34 @@ class NativeWorker:
             background = "input-alpha"
         else:
             background = "birefnet" if is_gguf(self.models / "birefnet.gguf") else "threshold"
-        self._check_installation(profile, textured)
+        self._check_installation(profile, textured, detail=detail)
         seed = secrets.randbelow(10_000_001) if request.shape.randomize else int(request.shape.seed)
 
         def prepare(folder):
             image.save(folder / "reference.png", format="PNG")
             record = folder / "native.json"
             write_json(record, {
-                "command": self._command(profile, seed, folder, textured, background, steps=steps),
+                "command": self._command(profile, seed, folder, textured, background, steps=steps, detail=detail),
                 "gpu_working_mib": profile.texture_vram_mib if textured else profile.shape_vram_mib,
-                "host_working_mib": 12 * 1024,
+                "host_working_mib": (14 if detail else 12) * 1024,
                 "atlas": profile.atlas if textured else None,
                 "close_geometry": profile.family == "trellis",
+                "surface_detail": detail,
             })
             runner = [sys.executable, "-u", "-m", "bark_and_bake.native_runner", str(record)]
             return supervised(f"Bark & Bake · {profile.name}", folder, runner), dict(os.environ)
 
         def finish(folder, result):
+            params = {"geometry_resolution": profile.resolution, "steps": steps, "max_tokens": MAX_TOKENS,
+                      "texture_field_resolution": profile.resolution if textured else None,
+                      "atlas_size": profile.atlas if textured else None, "background_removal": background}
+            if detail:
+                params.update(surface_detail=True, face_target=DETAIL_FACES)
             report = {
                 "asset_name": request.name.strip() or profile.name,
                 "seed": seed,
                 "model": profile.name,
-                "params": {"geometry_resolution": profile.resolution, "steps": steps, "max_tokens": MAX_TOKENS,
-                           "texture_field_resolution": profile.resolution if textured else None,
-                           "atlas_size": profile.atlas if textured else None, "background_removal": background},
+                "params": params,
                 **result[0],
             }
             root = self.jobs.storage.root

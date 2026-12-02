@@ -33,7 +33,9 @@ from bark_and_bake.models import (
 from bark_and_bake.reference import bark_animation, key_image
 from bark_and_bake.native_backend import NativeWorker, PROFILES
 from bark_and_bake.native_progress import NativeProgress
-from bark_and_bake.native_runner import closed_geometry, execute as run_native, mesh_report, topology_report, vram_users
+from bark_and_bake.native_runner import (
+    closed_geometry, execute as run_native, mesh_report, surface_detail_report, topology_report, vram_users,
+)
 from bark_and_bake.notifications import notify_generation
 from bark_and_bake.storage import AssetStorage
 from bark_and_bake.ui import MainWindow
@@ -427,6 +429,59 @@ class ApplicationTests(unittest.TestCase):
         trellis = PROFILES["native:trellis2"]
         self.assertIn("shape_flow_1024.gguf", trellis.required)
         self.assertEqual(trellis.paint, "tex_flow_1024.gguf")
+
+    def test_trellis_surface_detail_is_opt_in_and_reaches_guarded_native_request(self):
+        jobs = GuardedJobs(self.storage, self.root / "jobs")
+        executable = self.root / "trellis-cli"
+        executable.write_text("#!/bin/sh\nprintf '%s\\n' --surface-recovery --normal-map --faces >&2\n")
+        executable.chmod(0o700)
+        standard_executable = self.root / "standard-cli"
+        native = NativeWorker(standard_executable, self.root / "models", jobs, detail_executable=executable)
+        self.assertTrue(native.detail_available)
+        record = jobs.queue_root / "surface-detail"
+        record.mkdir()
+        request = replace(self.request, operation=Operation.TEXTURED, backend="native:trellis2", native_detail=True)
+
+        def complete(_cancel, _progress, prepare, finish):
+            prepare(record)
+            (record / "asset.glb").touch()
+            return finish(record, [{}])
+
+        with (patch.object(native, "_check_installation"), patch.object(jobs, "run", side_effect=complete),
+              patch("bark_and_bake.native_backend.supervised")):
+            result = native.run(request, Event(), lambda *_: None)
+        self.assertEqual(result.report["params"]["face_target"], 450_000)
+        run = read_record(record / "native.json", 8192)
+        self.assertEqual(run["host_working_mib"], 14 * 1024)
+        self.assertTrue(run["surface_detail"])
+        self.assertEqual(run["command"][0], str(executable))
+        self.assertEqual(run["command"][-5:], ["--surface-recovery", "--faces", "450000", "--normal-map", "on"])
+        standard = native._command(PROFILES["native:trellis2"], 1234, self.root, True, "input-alpha")
+        self.assertEqual(standard[0], str(standard_executable))
+        self.assertNotIn("--surface-recovery", standard)
+        for other in (replace(request, backend="native:pixal3d"), replace(request, operation=Operation.SHAPE)):
+            with self.assertRaisesRegex(BackendError, "patched TRELLIS.2 CLI"):
+                native.run(other, Event(), lambda *_: None)
+
+        def params(available, endpoint):
+            view = MainWindow(self.controller, "test", library=ModelLibrary(self.root), native_choices=PROFILES,
+                              native_detail_available=available).build()
+            return {p["parameter_name"]: p for p in view.get_api_info()["named_endpoints"][endpoint]["parameters"]}
+
+        self.assertIs(params(True, "/generate_textured")["native_detail"]["parameter_default"], False)
+        self.assertNotIn("native_detail", params(False, "/generate_textured"))
+        self.assertNotIn("native_detail", params(True, "/generate_shape"))
+
+    def test_surface_detail_report_does_not_credit_failed_bake(self):
+        log = self.root / "native.log"
+        valid = "  surface recovery: direct=1200 recovered=243 weak=91 unresolved=22\n"
+        normal = "  normal bake: 1540 texels (16 no facing shell hit within radius -> flat, 5 hemisphere flips) in 0.3s\n"
+        log.write_text(valid + normal)
+        report = surface_detail_report(log, 4096)
+        self.assertEqual(report["texels"]["recovered"], 243)
+        self.assertEqual(report["normal_projection"]["flat_fallback"], 16)
+        log.write_text(valid + "  surface recovery: fallback\n")
+        self.assertEqual(surface_detail_report(log, None), {"status": "fallback", "normal_map": None})
 
     def test_trellis_rejects_invalid_textured_step_counts(self):
         jobs = GuardedJobs(self.storage, self.root / "jobs")

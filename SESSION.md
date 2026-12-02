@@ -1,6 +1,6 @@
 # Public source status
 
-**Build stage:** Model Lab on port 7872 with TRELLIS.2 selected by default, a 12–64-step textured sampling slider (default 20), 4K presets, and automatic TRELLIS.2 closed geometry.
+**Build stage:** Model Lab on port 7872 serves the experimental TRELLIS.2 Surface Detail preset, alongside the existing sampling slider and 4K presets. The desktop launcher uses the separate patched CLI only when Surface Detail is enabled.
 
 ## Completed
 
@@ -103,8 +103,20 @@
   preference key so existing selections carry forward. Covered the default,
   saved preferences, invalid counts, and native arguments at both limits.
   Passed all 33 CPU tests and verified that a browser reload restored 64.
+- Added an opt-in TRELLIS.2-only path with a 450k face target, same-facing sparse
+  PBR recovery, a geometry-derived normal map and reported pre-inpaint coverage.
+  Built a separate ROCm CLI, passed three native controls and 35 app CPU tests,
+  and validated the preset in an isolated frontend. Synthetic 4K bake and
+  dense-mesh ray comparisons isolated promising improvements from capture.
+- Restarted the Model Lab user service after the Hunyuan worker was idle.
+  Closing the browser had left the previous service loaded. Verified the live
+  checkbox appears for TRELLIS.2 and is wired to Generate textured.
+- The user reported better detail and no noticeable slowdown. A matched
+  reference, seed and 20-step pair retained 47% more triangles; saved worker
+  times were 15:00 and 16:12. Prepared the source and MIT patch for publication.
 
 ## Next
 
-- Reload the live lab after reviewing the in-progress 28-step run, then
-  compare higher-step textured runs on the same reference and seed.
+- Repeat the matched TRELLIS.2 comparison on other references to measure
+  timing and resource variability. Qualify higher capture resolution and true
+  multi-view conditioning separately.

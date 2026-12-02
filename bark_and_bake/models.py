@@ -110,6 +110,7 @@ class GenerationRequest:
     local_model: str | None = None
     backend: str = ""
     native_steps: int | None = None
+    native_detail: bool = False
 
     def validate(self) -> None:
         if self.operation not in (Operation.SHAPE, Operation.TEXTURED):
