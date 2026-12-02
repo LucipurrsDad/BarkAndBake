@@ -355,7 +355,7 @@ class ApplicationTests(unittest.TestCase):
                 for endpoint in ("/generate_shape", "/generate_textured"):
                     params = {param["parameter_name"]: param for param in endpoints[endpoint]["parameters"]}
                     if profiles and endpoint == "/generate_textured":
-                        self.assertEqual(params["native_steps"]["type"]["enum"], [12, 16, 20])
+                        self.assertEqual(params["native_steps"]["type"]["enum"], [12, 16, 20, 24, 28])
                         self.assertEqual(params["native_steps"]["parameter_default"], 12)
                     else:
                         self.assertNotIn("native_steps", params)
@@ -377,6 +377,11 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(saved["Shape steps"], 51)
         self.assertEqual(saved["Format"], "obj")
         self.assertNotIn("Reference", saved)
+
+        for steps in (24, 28):
+            with self.subTest(trellis_steps=steps):
+                restored = settings({"backend": "native:trellis2", "trellis_steps": steps})
+                self.assertEqual(restored["TRELLIS.2 sampling steps"], steps)
 
         invalid = settings({"backend": "missing/checkpoint", "seed": -1, "trellis_steps": 15})
         self.assertEqual(invalid["Backend"]["value"], "native:trellis2")
@@ -468,7 +473,8 @@ class ApplicationTests(unittest.TestCase):
         for index, (op, finish_report, requested_steps, expected_steps) in enumerate((
             (Operation.TEXTURED, closed, 16, 16), (Operation.SHAPE, closed, 20, 12),
             (Operation.TEXTURED, rejected, 20, 20), (Operation.SHAPE, rejected, None, 12),
-            (Operation.TEXTURED, closed, None, 12),
+            (Operation.TEXTURED, closed, None, 12), (Operation.SHAPE, closed, 28, 12),
+            (Operation.TEXTURED, closed, 24, 24), (Operation.TEXTURED, closed, 28, 28),
         )):
             with self.subTest(operation=op, finish=finish_report["status"], steps=requested_steps):
                 folder = jobs.queue_root / f"trellis-{index}"
@@ -488,6 +494,10 @@ class ApplicationTests(unittest.TestCase):
                 command = read_record(folder / "native.json", 8192)["command"]
                 self.assertEqual(command[command.index("--steps") + 1], str(expected_steps))
                 self.assertEqual(result.report["params"]["steps"], expected_steps)
+                if op == Operation.TEXTURED:
+                    for flag, value in (("--res", "1024"), ("--tex-res", "1024"), ("--atlas", "4096"),
+                                        ("--webp", "off")):
+                        self.assertEqual(command[command.index(flag) + 1], value)
                 if finish_report is closed:
                     self.assertEqual(result.raw.read_bytes(), b"closed")
                 elif op == Operation.TEXTURED:

@@ -28,7 +28,7 @@ The Linux community gets a better inference pipeline because one developer refus
 
 | Backend | Generation workflow |
 | --- | --- |
-| **TRELLIS.2 Q8** · experimental | Native ROCm shape and PBR bake. Choose 12, 16, or 20 sampling steps for textured jobs. |
+| **TRELLIS.2 Q8** · experimental | Native ROCm shape and PBR bake. Choose 12, 16, 20, 24, or 28 sampling steps for textured jobs. |
 | **Hunyuan3D 2.1** | Hunyuan shape and 4K PBR paint via the compatible ROCm worker. |
 | **Hunyuan3D-2mini** | Mini geometry with the Hunyuan3D 2.1 paint stage. |
 | **Pixal3D Q8** · experimental | Native ROCm shape and PBR bake with 1024 geometry and material sampling and a 4K atlas, like TRELLIS.2. |

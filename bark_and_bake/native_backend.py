@@ -39,7 +39,7 @@ PROFILES = {
 }
 SHARED = ("dinov3.gguf", "ss_dec.gguf", "shape_dec.gguf")
 STEPS = 12
-TRELLIS_STEP_CHOICES = (STEPS, 16, 20)
+TRELLIS_STEP_CHOICES = (STEPS, 16, 20, 24, 28)
 MAX_TOKENS = 12288
 
 
@@ -93,7 +93,8 @@ class NativeWorker:
         steps = STEPS
         if request.backend == TRELLIS_BACKEND and textured and request.native_steps is not None:
             if request.native_steps not in TRELLIS_STEP_CHOICES:
-                raise BackendError("Choose 12, 16, or 20 TRELLIS.2 sampling steps.")
+                choices = ", ".join(map(str, TRELLIS_STEP_CHOICES))
+                raise BackendError(f"Choose one of these TRELLIS.2 sampling step counts: {choices}.")
             steps = int(request.native_steps)
         check_image(request.image)
         image = request.image.convert("RGBA")

@@ -1,6 +1,6 @@
 # Public source status
 
-**Build stage:** Model Lab on port 7872 with TRELLIS.2 selected by default, 12/16/20-step textured sampling, 4K presets, and automatic TRELLIS.2 closed geometry.
+**Build stage:** Model Lab on port 7872 with TRELLIS.2 selected by default, 12/16/20/24/28-step textured sampling, 4K presets, and automatic TRELLIS.2 closed geometry.
 
 ## Completed
 
@@ -97,6 +97,8 @@
 - Extended browser preferences to remember the backend, generation settings,
   and export options, with defaults for missing models and support for the
   earlier checkbox preferences.
+- Added 24- and 28-step TRELLIS.2 textured sampling choices and extended CPU
+  coverage of the API enum, restored preferences, and native job settings.
 
 ## Next
 
