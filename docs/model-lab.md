@@ -26,7 +26,16 @@ TRELLIS.2 now runs a 256-voxel CPU finishing pass with Blender (`blender` on `PA
 
 Native progress is based on the CLI's actual stages and sampler steps, including coarse and refined geometry, PBR sampling, and UV baking. Percentages weight these stages and do not predict total run time. A stage without step counts stays at its last reported milestone until the CLI reports the next one.
 
-Under **Advanced settings → TRELLIS.2 sampling steps**, choose **12** (default), **16**, **20**, **24**, or **28** for **Generate textured**. The pinned runtime uses the same step count for geometry and PBR sampling in that job, so both can change even at the same seed. The 1024 geometry and PBR field resolutions and the 4096 PNG atlas stay the same. **Generate shape** and Pixal3D keep using 12. The selected count appears in **Statistics**.
+Under **Advanced settings → TRELLIS.2 sampling steps**, choose any whole number from **12 to 64** for **Generate textured**. The default is **20**, and your browser remembers your last selection. The pinned runtime uses the same step count for geometry and PBR sampling, so both can change even at the same seed. The 1024 geometry and PBR field resolutions and the 4096 PNG atlas stay the same. **Generate shape** and Pixal3D keep using 12. The selected count appears in **Statistics**.
+
+| Steps | Suggested use |
+| --- | --- |
+| 12 | Fast generation |
+| 20 | Default |
+| 28 | Higher-effort generation |
+| 36 | Test detail retention |
+| 48 | Look for diminishing returns |
+| 64 | Test the upper sampling limit |
 
 If a native job cannot start because VRAM is occupied, the error shows current free GPU memory, the worker and desktop budgets, and the largest visible GPU users when Linux exposes per-app estimates. If the preset exceeds total GPU memory with the reserve, the error reports that capacity limit instead.
 
@@ -103,7 +112,7 @@ The model change uses the existing disposable worker and the same RAM limits, de
 | Production control | [Hunyuan3D 2.1 / Paint PBR 2.1](https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1) | Keep the current result quality, recovery masks, 4K maps and Unreal handoff as the baseline. | Six matched runs on the RX 9070 XT peaked at **11,482–12,654 MiB graphics-inclusive VRAM** with the patched worker. Upstream's quoted texture-generation demand is **21 GB**, so use the installed patched worker. Already installed. |
 | First in-app experiment | [Hunyuan3D-2mini, standard single-view](https://huggingface.co/tencent/Hunyuan3D-2mini/tree/main/hunyuan3d-dit-v2-mini) | Test a smaller shape checkpoint while holding the familiar paint stage fixed. Good candidate for quick shape iteration on characters and props. | Its published FP16 checkpoint is **3.82 GB on disk** versus **7.37 GB** for the stock 2.1 shape file. That's download size, not peak VRAM or proof of better throughput. The tested checkpoint is standard Mini; Fast, Turbo and multi-view are separate variants. |
 | First alternative engine | [Pixal3D](https://github.com/TencentARC/Pixal3D) via [trellis.cpp](https://github.com/pwilkin/trellis.cpp/tree/v0.8.1) | Pixel-aligned conditioning is worth testing for lettering, surface detail, trim and other visible details that drift in single-view generation. | The native profile requests **1024 geometry / 1024 PBR field**, a **4096** lossless atlas, 12 steps, a 12,288 token budget, and the pinned port's default FOV. |
-| Second alternative engine | [TRELLIS.2 4B](https://github.com/microsoft/TRELLIS.2) via [trellis.cpp](https://github.com/pwilkin/trellis.cpp/tree/v0.8.1) | A different geometry and PBR representation to compare on thin pieces, complex topology and occlusions. | The official Python implementation calls for **24 GB NVIDIA VRAM**. The native preset requests **1024 geometry / 1024 PBR field**, a **4096** lossless atlas, 12 steps and a 12,288 token budget. |
+| Second alternative engine | [TRELLIS.2 4B](https://github.com/microsoft/TRELLIS.2) via [trellis.cpp](https://github.com/pwilkin/trellis.cpp/tree/v0.8.1) | A different geometry and PBR representation to compare on thin pieces, complex topology and occlusions. | The official Python implementation calls for **24 GB NVIDIA VRAM**. The native preset requests **1024 geometry / 1024 PBR field**, a **4096** lossless atlas, and a 12,288 token budget. Textured jobs use 20 steps by default; shape-only jobs use 12. |
 | Optional rough draft | [Stable Fast 3D](https://github.com/Stability-AI/stable-fast-3d) | Useful as a fast placeholder/proportions baseline if quality iteration is the bottleneck. | Upstream quotes about **6 GB VRAM** for one image and documents CUDA, CPU and experimental MPS. AMD GPU compatibility is unverified. It provides UV textures and material estimates and is not a substitute for the checked 4K PBR workflow. Separate runtime, adapter and license review. |
 
 [UltraShape 1.0](https://github.com/PKU-YuanGroup/UltraShape-1.0) is worth revisiting for geometry refinement if a deliberately selected coarse mesh needs another pass; it isn't a replacement for texture painting, and its CUDA-oriented setup and ROCm fit are unqualified.

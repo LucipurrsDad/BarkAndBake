@@ -1,6 +1,6 @@
 # Public source status
 
-**Build stage:** Model Lab on port 7872 with TRELLIS.2 selected by default, 12/16/20/24/28-step textured sampling, 4K presets, and automatic TRELLIS.2 closed geometry.
+**Build stage:** Model Lab on port 7872 with TRELLIS.2 selected by default, a 12–64-step textured sampling slider (default 20), 4K presets, and automatic TRELLIS.2 closed geometry.
 
 ## Completed
 
@@ -99,7 +99,12 @@
   earlier checkbox preferences.
 - Added 24- and 28-step TRELLIS.2 textured sampling choices and extended CPU
   coverage of the API enum, restored preferences, and native job settings.
+- Replaced the fixed step choices with an integer slider. Kept the browser
+  preference key so existing selections carry forward. Covered the default,
+  saved preferences, invalid counts, and native arguments at both limits.
+  Passed all 33 CPU tests and verified that a browser reload restored 64.
 
 ## Next
 
-- No further changes planned for this build.
+- Reload the live lab after reviewing the in-progress 28-step run, then
+  compare higher-step textured runs on the same reference and seed.

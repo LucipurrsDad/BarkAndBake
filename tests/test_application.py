@@ -351,12 +351,17 @@ class ApplicationTests(unittest.TestCase):
                                 if item["type"] == "dropdown" and item["props"]["label"] == "Backend")
                 self.assertEqual(selector["value"], expected[0])
                 self.assertEqual([key for _, key in selector["choices"]], expected)
+                if profiles:
+                    slider = next(item for item in config["components"]
+                                  if item["props"].get("label") == "TRELLIS.2 sampling steps")
+                    self.assertEqual(slider["type"], "slider")
+                    self.assertEqual({key: slider["props"][key] for key in ("minimum", "maximum", "step", "value")},
+                                     {"minimum": 12, "maximum": 64, "step": 1, "value": 20})
                 endpoints = ui.get_api_info()["named_endpoints"]
                 for endpoint in ("/generate_shape", "/generate_textured"):
                     params = {param["parameter_name"]: param for param in endpoints[endpoint]["parameters"]}
                     if profiles and endpoint == "/generate_textured":
-                        self.assertEqual(params["native_steps"]["type"]["enum"], [12, 16, 20, 24, 28])
-                        self.assertEqual(params["native_steps"]["parameter_default"], 12)
+                        self.assertEqual(params["native_steps"]["parameter_default"], 20)
                     else:
                         self.assertNotIn("native_steps", params)
 
@@ -378,15 +383,17 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(saved["Format"], "obj")
         self.assertNotIn("Reference", saved)
 
-        for steps in (24, 28):
+        for steps in (12, 24, 28, 37, 64):
             with self.subTest(trellis_steps=steps):
                 restored = settings({"backend": "native:trellis2", "trellis_steps": steps})
                 self.assertEqual(restored["TRELLIS.2 sampling steps"], steps)
 
-        invalid = settings({"backend": "missing/checkpoint", "seed": -1, "trellis_steps": 15})
+        invalid = settings({"backend": "missing/checkpoint", "seed": -1, "trellis_steps": 65})
         self.assertEqual(invalid["Backend"]["value"], "native:trellis2")
         self.assertEqual(invalid["Seed"], 1234)
-        self.assertEqual(invalid["TRELLIS.2 sampling steps"], 12)
+        self.assertEqual(invalid["TRELLIS.2 sampling steps"], 20)
+        self.assertEqual(settings({"trellis_steps": 36.5})["TRELLIS.2 sampling steps"], 20)
+        self.assertEqual(settings({})["TRELLIS.2 sampling steps"], 20)
 
         legacy = settings([True, False, True, True])
         self.assertTrue(legacy["Contour refinement · Experimental"])
@@ -420,6 +427,17 @@ class ApplicationTests(unittest.TestCase):
         trellis = PROFILES["native:trellis2"]
         self.assertIn("shape_flow_1024.gguf", trellis.required)
         self.assertEqual(trellis.paint, "tex_flow_1024.gguf")
+
+    def test_trellis_rejects_invalid_textured_step_counts(self):
+        jobs = GuardedJobs(self.storage, self.root / "jobs")
+        native = NativeWorker(self.root / "trellis-cli", self.root / "models", jobs)
+        for steps in (11, 65, 36.5, True, "36", float("nan")):
+            with self.subTest(steps=steps), patch.object(jobs, "run") as run:
+                request = replace(self.request, operation=Operation.TEXTURED, backend="native:trellis2",
+                                  native_steps=steps)
+                with self.assertRaisesRegex(ValueError, r"TRELLIS\.2 sampling steps must be an integer from 12 through 64"):
+                    native.run(request, Event(), lambda *_: None)
+                run.assert_not_called()
 
     def test_native_jobs_preserve_real_alpha_and_automatically_matte_opaque_references(self):
         jobs = GuardedJobs(self.storage, self.root / "jobs")
@@ -473,8 +491,10 @@ class ApplicationTests(unittest.TestCase):
         for index, (op, finish_report, requested_steps, expected_steps) in enumerate((
             (Operation.TEXTURED, closed, 16, 16), (Operation.SHAPE, closed, 20, 12),
             (Operation.TEXTURED, rejected, 20, 20), (Operation.SHAPE, rejected, None, 12),
-            (Operation.TEXTURED, closed, None, 12), (Operation.SHAPE, closed, 28, 12),
+            (Operation.TEXTURED, closed, None, 20), (Operation.SHAPE, closed, 64, 12),
             (Operation.TEXTURED, closed, 24, 24), (Operation.TEXTURED, closed, 28, 28),
+            (Operation.TEXTURED, closed, 12, 12), (Operation.TEXTURED, closed, 37, 37),
+            (Operation.TEXTURED, closed, 64, 64),
         )):
             with self.subTest(operation=op, finish=finish_report["status"], steps=requested_steps):
                 folder = jobs.queue_root / f"trellis-{index}"

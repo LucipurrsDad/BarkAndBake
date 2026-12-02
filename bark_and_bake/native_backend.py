@@ -10,7 +10,7 @@ import shutil
 import sys
 
 from bark_and_bake.guarded_job import GuardedJobs, supervised
-from bark_and_bake.models import BackendError, Capabilities, GenerationRequest, Operation, Result
+from bark_and_bake.models import BackendError, Capabilities, GenerationRequest, Operation, Result, integer
 from bark_and_bake.reference import check_image
 from hy3dpaint.residency import write_json
 
@@ -38,8 +38,10 @@ PROFILES = {
         ("ss_flow.gguf", "shape_flow_512.gguf", "shape_flow_1024.gguf"), "tex_flow_1024.gguf"),
 }
 SHARED = ("dinov3.gguf", "ss_dec.gguf", "shape_dec.gguf")
-STEPS = 12
-TRELLIS_STEP_CHOICES = (STEPS, 16, 20, 24, 28)
+FIXED_NATIVE_STEPS = 12
+TRELLIS_MIN_STEPS = 12
+TRELLIS_MAX_STEPS = 64
+TRELLIS_DEFAULT_STEPS = 20
 MAX_TOKENS = 12288
 
 
@@ -68,7 +70,7 @@ class NativeWorker:
             if not is_gguf(self.models / name):
                 raise BackendError(f"Missing or invalid {name}. See the native model library setup.")
 
-    def _command(self, profile, seed, folder, textured, background, *, steps=STEPS):
+    def _command(self, profile, seed, folder, textured, background, *, steps=FIXED_NATIVE_STEPS):
         args = [str(self.executable), str(folder / "reference.png"), str(folder / "asset.glb"),
                 "--models", str(self.models), "--model", profile.family, "--backend", "ROCm",
                 "--gpu", "0", "--require-gpu", "--sched", "off", "--threads", "4",
@@ -90,12 +92,11 @@ class NativeWorker:
         if request.image is None:
             raise BackendError("Upload a reference image for this native model.")
         textured = request.operation == Operation.TEXTURED
-        steps = STEPS
-        if request.backend == TRELLIS_BACKEND and textured and request.native_steps is not None:
-            if request.native_steps not in TRELLIS_STEP_CHOICES:
-                choices = ", ".join(map(str, TRELLIS_STEP_CHOICES))
-                raise BackendError(f"Choose one of these TRELLIS.2 sampling step counts: {choices}.")
-            steps = int(request.native_steps)
+        steps = FIXED_NATIVE_STEPS
+        if request.backend == TRELLIS_BACKEND and textured:
+            selected = TRELLIS_DEFAULT_STEPS if request.native_steps is None else request.native_steps
+            integer(selected, TRELLIS_MIN_STEPS, TRELLIS_MAX_STEPS, "TRELLIS.2 sampling steps")
+            steps = int(selected)
         check_image(request.image)
         image = request.image.convert("RGBA")
         low, high = image.getchannel("A").getextrema()

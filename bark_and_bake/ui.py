@@ -15,7 +15,9 @@ from bark_and_bake.models import (
     BackendError, Cancelled, ExportRequest, FinishingRequest, GenerationRequest, MaterialRequest, Operation,
     PaintSettings, ShapeSettings,
 )
-from bark_and_bake.native_backend import STEPS, TRELLIS_BACKEND, TRELLIS_STEP_CHOICES
+from bark_and_bake.native_backend import (
+    TRELLIS_BACKEND, TRELLIS_DEFAULT_STEPS, TRELLIS_MAX_STEPS, TRELLIS_MIN_STEPS,
+)
 from bark_and_bake.notifications import notify_generation
 from bark_and_bake.reference import example_reference, key_image
 from hy3dpaint.host_memory import MIB, desktop_reserve, estimate_stages, host_sample
@@ -262,8 +264,9 @@ class MainWindow:
                             randomize = gr.Checkbox(True, label="Randomize seed")
                             seed = gr.Slider(0, 10_000_000, 1234, step=1, label="Seed")
                         if TRELLIS_BACKEND in self.native_choices:
-                            trellis_steps = gr.Radio(
-                                TRELLIS_STEP_CHOICES, value=STEPS, label="TRELLIS.2 sampling steps",
+                            trellis_steps = gr.Slider(
+                                TRELLIS_MIN_STEPS, TRELLIS_MAX_STEPS, TRELLIS_DEFAULT_STEPS,
+                                step=1, label="TRELLIS.2 sampling steps",
                                 info="For Generate textured. Changes both geometry and material sampling.",
                                 visible=initial_profile is self.native_choices[TRELLIS_BACKEND],
                             )
