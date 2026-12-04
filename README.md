@@ -1,10 +1,10 @@
 # Bark & Bake
 
-**Drop in a picture. Hit Generate. Spin the result.**
+**Go from a text prompt to a textured 3D asset, locally.**
 
-Bark & Bake is a **local, bring-your-own-model image-to-3D workspace** for AMD GPUs on Linux with ROCm. Run TRELLIS.2, Pixal3D, or Hunyuan3D from the same interface to generate, preview, and export textured meshes with **4K PBR textures**. Once the compatible runtimes and model weights are installed, switching models is a menu choice.
+Bark & Bake is a **local, bring-your-own-model asset workspace** for AMD GPUs on Linux with ROCm. Generate a reference image with an installed image model or import one you already have. Then use TRELLIS.2, Pixal3D, or Hunyuan3D to generate, preview, and export a mesh with **4K PBR textures**. Choose the image and mesh models independently.
 
-[Set up Model Lab](docs/model-lab.md#put-your-weights-in-models) · [Try the frontend without models](#try-the-preview)
+[Set up Model Lab](docs/model-lab.md#put-your-weights-in-models) · [Image model setup and compatibility](docs/image-models.md) · [Try the frontend without models](#try-the-preview)
 
 ## Dedicated to the Creation of Assman
 
@@ -20,11 +20,12 @@ The Linux community gets a better inference pipeline because one developer refus
 
 **Assman** is the official demonstration: generated with Hunyuan3D and finished with additional agent-assisted Blender refinement. The shag eyebrows, torn spandex, trim, and final material assignments include authored work. The final model is not a raw model output. The [original demo archive](https://github.com/LucipurrsDad/BarkAndBake/releases/tag/v0.001) contains the GLB, Blender source, comparison image, and Unreal import guide under `demo/assman/`, plus the interactive viewer under `demo/viewer/`.
 
-## Model Lab: generate, preview, export
+## Model Lab: prompt to PNG to GLB
 
-1. **Upload a reference.** A regular still or a transparent PNG works. The native backends preserve usable alpha or remove the background automatically.
-2. **Click Generate textured.** Use the default **TRELLIS.2** when configured, or pick another **Backend**. For a mesh without a texture bake, choose **Generate shape**.
-3. **Inspect and download.** Rotate the result in **Appearance** and download the **Original textured GLB**. Completed assets are saved locally and can be reopened from **Saved assets**.
+1. **Create a reference.** In **Create an asset**, select an installed image backend such as Z-Image Base or FLUX.2 Klein 4B Base, enter a prompt, and click **Generate Reference**. Or choose **Import an existing image** to start from a still or transparent PNG.
+2. **Review the image.** Inspect it, revise the prompt or regenerate, then choose **Accept Reference**. **Save Reference** saves the original PNG with its generation settings. Accepting the image opens the mesh workspace in the same app.
+3. **Build the mesh.** Choose a mesh **Backend** and click **Generate textured**, or choose **Generate shape** for geometry only. Mesh generation starts only after you click it. Usable alpha is preserved or the background is removed according to the backend settings.
+4. **Inspect and export.** Rotate the result in **Appearance** and download the **Original textured GLB**. Completed assets can be reopened from **Saved assets**, and their reports include reference provenance.
 
 | Backend | Generation workflow |
 | --- | --- |
@@ -39,7 +40,7 @@ The Linux community gets a better inference pipeline because one developer refus
 
 **Bring your own weights and runtimes.** The [Model Lab guide](docs/model-lab.md) covers pinned downloads, checksums, and how to launch the app at <http://127.0.0.1:7872>. The current native setup uses the pinned ROCm `trellis-cli` alongside the compatible Hunyuan worker. The frontend ships without model weights or inference runtimes; see the [model and runtime notices](docs/application-licenses.md#separately-installed-models-and-runtimes).
 
-All four choices completed textured runs on a **Radeon RX 9070 XT with 16 GB VRAM**. See the [Model Lab testing notes](docs/model-lab.md#first-local-trials) for the tested settings and results.
+On a **Radeon RX 9070 XT with 16 GB VRAM**, all four mesh choices completed textured runs and Z-Image Base and FLUX.2 Klein 4B Base generated reference PNGs. The reference review and handoff to the mesh worker were also checked with test workers. See the [image validation notes](docs/image-models.md#controlled-comparison-and-workstation-results) and [mesh testing notes](docs/model-lab.md#first-local-trials) for the exact settings and scope.
 
 ## Independent application preview
 

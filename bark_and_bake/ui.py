@@ -10,6 +10,7 @@ import gradio as gr
 from PIL import ImageOps
 
 from bark_and_bake.controller import Session, SessionController
+from bark_and_bake.image_ui import ReferenceScreen
 from bark_and_bake.model_library import ModelLibrary
 from bark_and_bake.models import (
     BackendError, Cancelled, ExportRequest, FinishingRequest, GenerationRequest, MaterialRequest, Operation,
@@ -19,8 +20,8 @@ from bark_and_bake.native_backend import (
     TRELLIS_BACKEND, TRELLIS_DEFAULT_STEPS, TRELLIS_MAX_STEPS, TRELLIS_MIN_STEPS,
 )
 from bark_and_bake.notifications import notify_generation
-from bark_and_bake.reference import example_reference, key_image
-from hy3dpaint.host_memory import MIB, desktop_reserve, estimate_stages, host_sample
+from bark_and_bake.reference import key_image
+from hy3dpaint.host_memory import MAX_PAINT_FACES, MIB, desktop_reserve, estimate_stages, host_sample
 from hy3dpaint.residency import status
 from scripts.prepare_reference_key import MatteUnavailable
 
@@ -28,13 +29,14 @@ from scripts.prepare_reference_key import MatteUnavailable
 class MainWindow:
     def __init__(self, controller: SessionController, preferences_key: str, *,
                  dark: bool = True, library: ModelLibrary | None = None, native_choices=None,
-                 native_detail_available: bool = False):
+                 native_detail_available: bool = False, paint_budget=None):
         self.controller = controller
         self.cap = controller.backend.capabilities
         self.preferences_key = preferences_key
         self.library = library
         self.native_choices = native_choices or {}
         self.native_detail_available = native_detail_available
+        self.paint_budget = paint_budget
         self.theme = gr.themes.Soft(primary_hue="orange", secondary_hue="amber", neutral_hue="zinc",
                                     font=["system-ui", "sans-serif"])
         self.css = "" if not dark else """
@@ -172,6 +174,22 @@ class MainWindow:
         return "**Estimated stage peaks:** " + " · ".join(f"{stage} {amount / MIB:,.0f} MiB"
                                                          for stage, amount in estimates.items())
 
+    def _paint_limits(self, model, octree, automatic, faces, accept=False):
+        if model in self.native_choices:
+            return gr.skip(), gr.skip(), gr.skip(), gr.update(interactive=True)
+        ceiling, detail = self.paint_budget(octree, automatic)
+        exceeds = bool(ceiling and faces > ceiling)
+        if exceeds and not accept:
+            detail += f" Your selection of {int(faces):,} is held. Free memory, or explicitly choose the available limit."
+        if not ceiling:
+            detail += " Textured generation is paused; refresh after freeing memory."
+        enabled = bool(ceiling and (not exceeds or accept))
+        slider = gr.update(maximum=max(2000, ceiling) if enabled else MAX_PAINT_FACES,
+                           interactive=enabled and ceiling > 1000)
+        if accept and exceeds:
+            slider["value"] = ceiling
+        return slider, detail, gr.update(visible=exceeds and not accept), gr.update(interactive=enabled)
+
     def _model_choices(self):
         mini = "hunyuan3d-2mini/hunyuan3d-dit-v2-mini"
         labels = {"": self.controller.backend.name, mini: "Hunyuan3D-2mini · Hunyuan PBR"}
@@ -223,6 +241,8 @@ class MainWindow:
             if self.library is None:
                 introduction += f"  \n**Backend:** {self.controller.backend.name}"
             gr.Markdown(introduction, elem_id="brand")
+            reference = ReferenceScreen(self.controller, self.preferences_key) if not cap.multi_view else None
+            mesh_panels = []
             if self.library is None:
                 local_model = gr.State()
                 initial_profile = None
@@ -230,15 +250,18 @@ class MainWindow:
                 choices = self._model_choices()
                 default_model = choices[0][1]
                 initial_profile = self.native_choices.get(default_model)
-                with gr.Row():
-                    local_model = gr.Dropdown(choices, value=default_model, label="Backend")
-                    reload_models = gr.Button("Refresh models", size="sm", scale=0)
-                model_detail = gr.Markdown(self._backend_detail(initial_profile))
-                with gr.Accordion("Model library", open=False):
-                    gr.Textbox(value=str(self.library.root), label="Model library folder", interactive=False)
-                    gr.Markdown("Put single-view Hunyuan checkpoint folders (`config.yaml` plus `model.fp16.ckpt`) "
-                                "in the library. For Pixal3D and TRELLIS.2 use the GGUF layouts documented "
-                                "in the model setup guide. Select **Refresh models** after adding files.")
+                with gr.Group(visible=reference is None) as mesh_backend:
+                    gr.Markdown("## Mesh generation")
+                    with gr.Row():
+                        local_model = gr.Dropdown(choices, value=default_model, label="Backend")
+                        reload_models = gr.Button("Refresh models", size="sm", scale=0)
+                    model_detail = gr.Markdown(self._backend_detail(initial_profile))
+                    with gr.Accordion("Mesh model library", open=False):
+                        gr.Textbox(value=str(self.library.root), label="Model library folder", interactive=False)
+                        gr.Markdown("Put single-view Hunyuan checkpoint folders (`config.yaml` plus `model.fp16.ckpt`) "
+                                    "in the library. For Pixal3D and TRELLIS.2 use the GGUF layouts documented "
+                                    "in the model setup guide. Select **Refresh models** after adding files.")
+                mesh_panels.append(mesh_backend)
 
                 def refresh_models(selected):
                     choices = self._model_choices()
@@ -246,17 +269,18 @@ class MainWindow:
                     return gr.update(choices=choices, value=value)
 
                 reload_models.click(refresh_models, local_model, local_model, queue=False, api_visibility="private")
-            with gr.Row():
+            with gr.Row(visible=reference is None) as mesh_panel:
                 with gr.Column(scale=4, min_width=325):
+                    back_to_reference = gr.Button("Back to Reference Creation", visible=reference is not None)
                     with gr.Group():
-                        image = self._image("Reference", height=265, visible=not cap.multi_view)
+                        image = self._image("Accepted reference", height=265, visible=not cap.multi_view,
+                                            interactive=reference is None)
                         with gr.Row(visible=cap.multi_view):
                             front, back, left, right = (self._image(label, height=120)
                                                         for label in ("Front", "Rear", "Left", "Right"))
                         prompt = gr.Textbox(label="Text reference",
                                             visible=initial_profile is None and cap.text_reference)
                         key = gr.Button("Prepare alpha / green key", size="sm", visible=not cap.multi_view)
-                        example = gr.Button("Load original sample", size="sm", visible=not cap.multi_view)
                         advice = gr.Markdown("Upload a still. A straight-alpha PNG is optional.")
                     name = gr.Textbox(label="Asset name", placeholder="Name this generation")
                     with gr.Row():
@@ -295,8 +319,15 @@ class MainWindow:
                                 octree = gr.Slider(16, 512, 256, step=1, label="Extraction resolution")
                             chunks = gr.Slider(1000, 5_000_000, 8000, step=1, label="Decode chunk size")
                             with gr.Row():
-                                paint_faces = gr.Slider(1000, 160_000, 160_000, step=1000, label="Paint triangle limit")
-                                paint_steps = gr.Slider(1, 60, 23, step=1, label="Texture steps")
+                                paint_faces = gr.Slider(1000, MAX_PAINT_FACES, MAX_PAINT_FACES, step=1000,
+                                                        label="Paint triangle limit")
+                                paint_steps = gr.Slider(1, 60, 23, step=1, label="Texture steps",
+                                                        info="More steps extend runtime. They don’t increase the working batch size.")
+                            if self.paint_budget and texturing:
+                                paint_memory = gr.Markdown("Checking live Hunyuan paint limits…")
+                                with gr.Row():
+                                    refresh_paint = gr.Button("Refresh paint limits", size="sm")
+                                    use_paint_limit = gr.Button("Use available triangle limit", size="sm", visible=False)
                             bark = gr.Checkbox(cap.barking, label="Fullscreen barking", interactive=cap.barking)
                             automatic = gr.Checkbox(False, label="Automatic materials · Experimental",
                                                      interactive=material_enabled and texturing)
@@ -409,11 +440,24 @@ class MainWindow:
                     values[local_model] = gr.update(choices=choices, value=selected)
                 return values
 
-            ui.load(restore_settings, preferences, list(pref_controls.values()), api_visibility="private",
-                    queue=False, show_progress="hidden")
+            restored = ui.load(restore_settings, preferences, list(pref_controls.values()), api_visibility="private",
+                               queue=False, show_progress="hidden")
             gr.on([component.input for component in pref_controls.values()], lambda **settings: settings,
                   inputs_kwargs=pref_controls, outputs=preferences, queue=False, api_visibility="private",
                   show_progress="hidden", trigger_mode="always_last")
+            if self.paint_budget and texturing:
+                budget_inputs = [local_model, octree, automatic, paint_faces]
+                budget_outputs = [paint_faces, paint_memory, use_paint_limit, paint_btn]
+                ui_options = dict(queue=False, api_visibility="private", show_progress="hidden")
+                restored.then(self._paint_limits, budget_inputs, budget_outputs, **ui_options)
+                budget_events = [refresh_paint.click, octree.release, automatic.input]
+                if self.library is not None:
+                    budget_events.append(local_model.change)
+                gr.on(budget_events, self._paint_limits, budget_inputs, budget_outputs, **ui_options)
+                accepted = use_paint_limit.click(lambda *values: self._paint_limits(*values, accept=True),
+                                                 budget_inputs, budget_outputs, **ui_options)
+                accepted.then(lambda **settings: settings, inputs_kwargs=pref_controls, outputs=preferences,
+                              **ui_options)
 
             def refresh():
                 return (gr.update(choices=self.controller.storage.choices()),
@@ -422,9 +466,18 @@ class MainWindow:
 
             reload_targets = [saved, material_asset, finishing_asset]
             reload_saved.click(refresh, outputs=reload_targets, queue=False, api_visibility="private")
-            key.click(self._prepare, image, [image, background, advice], api_name="prepare_reference")
-            example.click(lambda: (example_reference(), False, "Original workshop robot · reviewed alpha."),
-                          outputs=[image, background, advice], api_visibility="private", queue=False)
+            def prepare_reference(source, page):
+                current, identity, accepted = self.controller.reference(page)
+                if current and not accepted:
+                    raise gr.Error("Accept the reference before preparing its background.")
+                result = self._prepare(current.image() if current else source)
+                try:
+                    self.controller.prepare_reference(page, result[0], identity)
+                except (BackendError, ValueError, OSError) as error:
+                    raise gr.Error(str(error)) from error
+                return result
+
+            key.click(prepare_reference, [image, session], [image, background, advice], api_name="prepare_reference")
             generation_inputs = [image, name, steps, guidance, seed, octree, chunks, randomize, background,
                                  paint_faces, paint_steps, automatic, contour, strength, iterations, rays, bark,
                                  prompt, front, back, left, right, local_model, session]
@@ -450,23 +503,26 @@ class MainWindow:
             cancel.click(self.controller.cancel, session, workflow, queue=False, api_name="cancel_current")
 
             empty = [image, name, prompt, front, back, left, right, *assets, export_view, export_file,
-                     material_view, material_export, material_maps, material_report, gallery, finishing_report,
-                     finishing_file]
+                      material_view, material_export, material_maps, material_report, gallery, finishing_report,
+                      finishing_file]
+            mesh_panels.append(mesh_panel)
+            reference_reset = reference.reset_outputs(mesh_panels) if reference else []
 
             def clear(page, confirmed):
                 try:
                     if not self.controller.reset(page, confirm=confirmed):
                         return page, gr.update(visible=True), "Confirm cancellation to reset this page.", *(
-                            gr.skip() for _ in empty)
+                            gr.skip() for _ in [*empty, *reference_reset])
                 except BackendError as error:
                     raise gr.Error(str(error)) from error
                 self.controller.release(page)
-                return Session(), gr.update(visible=False), "Ready for a new generation.", *([None] * len(empty))
+                cleared = reference.cleared(mesh_panels) if reference else []
+                return Session(), gr.update(visible=False), "Ready for a new generation.", *([None] * len(empty)), *cleared
 
-            reset_outputs = [session, confirmation, workflow, *empty]
-            new.click(lambda page: clear(page, False), session, reset_outputs, queue=False,
-                      api_name="new_generation")
-            confirm.click(lambda page: clear(page, True), session, reset_outputs, queue=False,
-                          api_name="confirm_reset")
+            reset_outputs = [session, confirmation, workflow, *empty, *reference_reset]
+            new.click(lambda page: clear(page, False), session, reset_outputs, queue=False, api_name="new_generation")
+            confirm.click(lambda page: clear(page, True), session, reset_outputs, queue=False, api_name="confirm_reset")
             keep.click(lambda: gr.update(visible=False), outputs=confirmation, queue=False, api_visibility="private")
+            if reference:
+                reference.wire(ui, session, image, mesh_panels, back_to_reference)
         return ui

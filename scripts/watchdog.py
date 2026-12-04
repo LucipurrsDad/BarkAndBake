@@ -27,12 +27,14 @@ def stop_scope(unit):
         subprocess.run(["systemctl", "--user", "kill", "--kill-whom=all", "-s", "SIGKILL", unit], **options)
 
 
-def supervise(command, unit, control, stopping, *, frontend=False, frontend_scope=None):
+def supervise(command, unit, control, stopping, *, frontend=False, frontend_scope=None, no_swap=False):
     sample = host_sample()
     high, maximum, swap = launch_limits(sample)
     if frontend:
         maximum = min(maximum, 8 * GIB)
         high = min(high, maximum - 512 * MIB)
+        swap = 0
+    if no_swap:
         swap = 0
     reserve = desktop_reserve(sample.total)
     if stopping.is_set():
@@ -75,7 +77,7 @@ def supervise(command, unit, control, stopping, *, frontend=False, frontend_scop
                 elif abort_at is not None:
                     if now - abort_at >= 4:
                         print("Worker did not stop at a safe boundary; stopping its isolated scope. "
-                              "Restart the launcher after restoring desktop headroom.", file=sys.stderr)
+                              "The next job requires verified memory reclamation.", file=sys.stderr)
                         return 75
                 elif abort.exists():
                     abort_at = now
@@ -117,6 +119,7 @@ def main(command):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--frontend", action="store_true")
     parser.add_argument("--wait", action="store_true")
+    parser.add_argument("--no-swap", action="store_true", help="Do not admit worker swap.")
     parser.add_argument("--reason", default="Bark & Bake direct inference")
     parser.add_argument("--lifecycle", type=Path)
     parser.add_argument("--frontend-scope")
@@ -161,7 +164,8 @@ def main(command):
                 settled = False
                 start_reclamation(marker, unit)
                 try:
-                    return supervise(worker, unit, Path(control), stopping, frontend_scope=options.frontend_scope)
+                    return supervise(worker, unit, Path(control), stopping, frontend_scope=options.frontend_scope,
+                                     no_swap=options.no_swap)
                 finally:
                     verify_reclamation(marker)
                     settled = True

@@ -12,12 +12,27 @@ from time import monotonic, sleep
 MIB = 1024 ** 2
 GIB = 1024 * MIB
 MAX_PAINT_FACES = 160_000
+MIN_GPU_ALLOCATOR_BYTES = 8 * GIB
+GPU_DRIVER_MARGIN_BYTES = 1536 * MIB
 CGROUP_ROOT = Path("/sys/fs/cgroup")
 log = logging.getLogger(__name__)
 
 
 class ResourceLimit(RuntimeError):
     pass
+
+
+def gpu_limits():
+    reserve = int(os.environ.get("HUNYUAN_VRAM_RESERVE_MIB", "2048")) * MIB
+    cap = int(os.environ.get("HUNYUAN_GPU_CAP_MIB", "0")) * MIB
+    if min(reserve, cap) < 0:
+        raise ResourceLimit("GPU resource limits must be nonnegative MiB values.")
+    return reserve, cap
+
+
+def gpu_allocator_budget(free, reserve, manual_cap):
+    budget = max(0, free - reserve - GPU_DRIVER_MARGIN_BYTES)
+    return min(budget, manual_cap) if manual_cap else budget
 
 
 @dataclass(frozen=True)
@@ -144,10 +159,13 @@ def safe_settings(cap, octree=256, resolution=4096, views=8, reconstruct=False):
     if not max_octree:
         return 0, 0
     safe_octree = min(octree, max_octree)
-    max_faces = max((faces for faces in range(1000, MAX_PAINT_FACES + 1, 1000)
-                     if max(estimate_stages(safe_octree, faces, resolution, views, reconstruct).values()) <= cap),
-                    default=0)
-    return safe_octree, max_faces
+    return safe_octree, paint_face_ceiling(cap, safe_octree, resolution, views, reconstruct)
+
+
+def paint_face_ceiling(cap, octree, resolution=4096, views=8, reconstruct=False):
+    return max((faces for faces in range(MAX_PAINT_FACES, 999, -1000)
+                if max(estimate_stages(octree, faces, resolution, views, reconstruct).values()) <= cap),
+               default=0)
 
 
 def affected_by_pressure(sample, reserve, pageout):

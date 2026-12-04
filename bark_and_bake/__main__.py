@@ -20,6 +20,8 @@ def main() -> None:
     parser.add_argument("--backend-model", default="tencent/Hunyuan3D-2.1")
     parser.add_argument("--backend-subfolder", default="hunyuan3d-dit-v2-1")
     parser.add_argument("--model-library", type=Path, help="Local directory of trusted single-view Hunyuan shape checkpoints.")
+    parser.add_argument("--image-library", type=Path, help="Trusted local Diffusers models; defaults to MODEL_LIBRARY/image.")
+    parser.add_argument("--image-python", type=Path, help="Python with ROCm PyTorch and image dependencies; defaults to the worker Python.")
     parser.add_argument("--native-cli", type=Path, help="Separately installed ROCm build of trellis-cli.")
     parser.add_argument("--trellis-detail-cli", type=Path, help="Optional patched trellis-cli for Surface Detail only.")
     parser.add_argument("--device", default="cuda")
@@ -79,12 +81,22 @@ def main() -> None:
             state / "original-animation", args.hf_modules_cache, tuple(flags),
             multi_view="mv" in args.backend_model, text_reference=args.enable_text_reference,
             texturing=not args.shape_only_backend, model_path=args.backend_model, subfolder=args.backend_subfolder,
+            device=args.device,
         )
     try:
+        image_library = args.image_library.expanduser().resolve() if args.image_library else None
+        if image_library and (image_library == Path.home() or any(
+            image_library.is_relative_to(path) or path.is_relative_to(image_library) for path in (saves, state)
+        )):
+            raise ValueError("Use a dedicated image library outside application state and saves.")
+        image_python = args.image_python.expanduser().absolute() if args.image_python else None
+        if image_python and (not image_python.is_file() or not os.access(image_python, os.X_OK)):
+            raise ValueError("The image worker Python executable is missing or not executable.")
         native_cli = args.native_cli.expanduser().resolve() if args.native_cli else None
         detail_cli = args.trellis_detail_cli.expanduser().resolve() if args.trellis_detail_cli else None
         Application(saves, state, backend, library=library, native_cli=native_cli,
-                    trellis_detail_cli=detail_cli).run("127.0.0.1", args.port)
+                     trellis_detail_cli=detail_cli, image_library=image_library, image_python=image_python
+                     ).run("127.0.0.1", args.port)
     except (OSError, RuntimeError, ValueError) as error:
         parser.exit(1, f"Bark & Bake: {error}\n")
 

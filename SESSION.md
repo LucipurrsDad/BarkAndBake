@@ -1,6 +1,22 @@
 # Public source status
 
+**Publication build:** The image-generation, review, and mesh handoff source is ready for `main`. Updated the README with the prompt-to-GLB steps and linked the independent runtime setup and validation notes. All 44 CPU tests passed in the publication checkout.
+
+**Z-Image high-resolution fix:** Deployed bounded attention and default CPU VAE decoding on port 7872. The original 2048×1152, 48-step, CFG 4 request last reported step 27/48 and crossed the 2,048 MiB desktop reserve at 16,113 MiB. The adapter later returned to baseline. The UI now relates GPU-limit errors to the last reported stage and keeps the shared reclamation gate. A Gradio HTTP fixture verified the same-page path from unsettled failure to retry and review with identical settings.
+
+**Unified reference workflow:** Deployed the updated Model Lab at `http://127.0.0.1:7872`. It has a dedicated image-model selector, optional editable asset prompt, lossless PNG save, explicit review gate, one server-owned reference, and handoff to the existing mesh request. Image and mesh workers share the systemd supervisor, resource limits, heavyweight lease and reclamation checks. The ROCm workstation has Z-Image Base, both FLUX.2 Klein 4B variants, Qwen-Image-2512 and Qwen-Image-Edit-2511 installed as local snapshots. FLUX.2 dev remains license-gated and Z-Image Turbo is an additional installable profile. See [image model setup, licensing and measurement](docs/image-models.md).
+
+**Qualified so far:** 43 Python tests and a local Gradio integration fixture passed the reference workflow. The deployed browser showed all five local choices, displayed edit inputs for Qwen-Image-Edit, and sent an imported sample to the existing TRELLIS.2 mesh screen. Native ROCm generated a separate Klein 4B Base 512² smoke PNG. Synthetic CPU validation of the streamed Qwen transformer matched the resident forward to about `1.2e-7` absolute. The 1024² Klein trial completed denoising, then AMDGPU reported graphics-ring timeouts and resets before PNG publication. Adapter VRAM stayed over the pre-job baseline after the worker exited, and the supervisor blocked more jobs. Evidence is under `~/.local/state/bark-and-bake-model-lab/image-validation/`.
+
+**Z-Image replay passed:** The original prompt rendered at native 2048×1152, 48 steps and CFG 4 with seed `2985659498` in 11m 2s. Peak adapter VRAM was 8,986 MiB versus 16,113 MiB on the failed run, and worker swap was zero. The supervisor verified reclamation before publishing the test result. The test image has not been accepted or sent to a mesh worker.
+
+**Next:** Qualify native tiled 1024² decoding, exercise the installed models and the six-subject comparison, and rerun the accepted-reference path into real TRELLIS.2 and Hunyuan textured generation.
+
 **Build stage:** Model Lab on port 7872 serves the experimental TRELLIS.2 Surface Detail preset, alongside the existing sampling slider and 4K presets. The desktop launcher uses the separate patched CLI only when Surface Detail is enabled.
+
+**December 3 Hunyuan memory audit:** Deployed live AMDGPU/RAM admission for the Hunyuan paint sliders on port 7872 and kept the 60-step range. The isolated browser confirmed that the low-VRAM guard disables textured generation while preserving the selected settings. Failed worker traces survive partial-output cleanup. All 38 frontend tests passed. The full 512/160k/60 ROCm replay validated the original 4K PBR and reconstructed GLBs in 33m 51s, with zero worker swap and verified cleanup.
+
+**Follow-up max-settings failure:** The actual error was the 2,048 MiB desktop reserve during targeted recovery (1,851 MiB adapter free, 10,704 MiB HIP free, 4,672 MiB PyTorch reserved). This coincided with the project’s concurrent Unreal Vulkan review; the worker scope exited, but adapter usage was still 5,403 MiB over its pre-job baseline. Model Lab was masking the paint error with the cleanup error. The frontend now retains both and rechecks the same-page block through the existing shared lease. Deployed locally after all 40 tests passed. The saved request replay finished in 35m 26s with verified cleanup, zero worker swap, 100 shape steps, 512 extraction, 160k painted triangles, 60 paint steps and 12 recovery views. The request randomized the seed (3660205 on replay). Verified 4K PBR in both the original and reconstructed GLBs.
 
 ## Completed
 

@@ -1,6 +1,6 @@
 # Local model library and evaluation plan
 
-**Separate experimental app.** With the native runtime configured, Model Lab opens with **TRELLIS.2** selected and **Hunyuan3D 2.1** second in the **Backend** menu, followed by local checkpoints such as Hunyuan3D-2mini and then Pixal3D. Without the native runtime, Model Lab starts with the configured Hunyuan worker. The comparison target is single-still or straight-alpha input, editable lossless PBR, sensible geometry, validated GLB/Blender/Unreal handoffs, and guarded operation on a Radeon RX 9070 XT (16 GB) with 64 GB system RAM.
+Model Lab opens in **Create an asset**. [Install an optional image model](image-models.md#install) to generate a reference from a prompt, or import an existing still. **Accept Reference** opens the mesh workspace. With the native runtime configured, the mesh **Backend** menu defaults to **TRELLIS.2**, followed by **Hunyuan3D 2.1**, local checkpoints such as Hunyuan3D-2mini, and Pixal3D. Without the native runtime, it uses the configured Hunyuan worker. The comparison target is single-still or straight-alpha input, editable lossless PBR, sensible geometry, validated GLB/Blender/Unreal handoffs, and guarded operation on a Radeon RX 9070 XT (16 GB) with 64 GB system RAM.
 
 ## First local trials
 
@@ -156,11 +156,19 @@ The native adapter requires one measurable AMD GPU. It runs one ROCm CLI worker 
 
 ## What already moves between RAM and VRAM?
 
-- **Installed Hunyuan:** automatic. The worker stages the shape and paint components, holds idle paint weights in system RAM, and returns the diffusion and RealESRGAN weights to RAM between GPU stages. The picker uses that same policy.
+- **Installed Hunyuan:** automatic. The background-removal session and shape model are released before paint. DINO keeps only the reference embedding; the paint VAE and UNet take turns on the GPU. The diffusion and upscaler weights return to RAM between passes that reuse them, and are released before final atlas projection. The checkpoint picker uses that same policy.
 - **Native Pixal3D and TRELLIS.2 (`trellis.cpp`):** weights load and release by stage. [The pinned CLI source](https://github.com/pwilkin/trellis.cpp/blob/v0.8.1/src/trellis_cli.cpp) does this for the encoder, flows, and decoders. The active flow's weights and GPU intermediates still have to fit. The [native Pixal3D notes](https://github.com/pwilkin/trellis.cpp/blob/v0.8.1/docs/pixal3d/README.md#naf) identify the 1024 texture stage as the memory peak and document a smaller `--max-tokens` profile for 16 GB devices. Qualify that separately because it can change detail.
 - **Official Python runtimes:** [Pixal3D](https://github.com/TencentARC/Pixal3D#inference) has an explicit `--low_vram` setting and lowers its default resolution from 1536 to 1024 when enabled. [TRELLIS.2's Python pipeline](https://github.com/microsoft/TRELLIS.2/blob/main/trellis2/pipelines/trellis2_image_to_3d.py) stages modules by default, but the official NVIDIA memory requirement still applies to that supported runtime.
 
 Ollama's split of a model across GPU and CPU is runtime-specific. The frontend cannot apply it to unrelated engines. For a native trial, keep the built-in staging, check the worst stage against desktop-inclusive VRAM and the host reserve, and label any smaller-token or lower-resolution run explicitly. Treat a stage that cannot fit as a failed profile rather than silently switching the pipeline to CPU.
+
+### Hunyuan paint limits and diagnostics
+
+In **Advanced settings**, **Refresh paint limits** reads the selected adapter's AMDGPU VRAM counter and estimates the new worker's RAM ceiling. The same check also runs on page load and when the backend, extraction resolution or automatic-material option changes. Paint requires 8 GiB of allocator budget after the desktop and driver reserves. Once that requirement is met, system RAM determines the painted-triangle ceiling for the selected extraction resolution. Texture steps change runtime without increasing the batch size; the range still goes to 60.
+
+If a saved triangle choice is above the live limit, the app keeps it and disables textured generation. **Use available triangle limit** is an explicit change. The worker rechecks HIP, physical-adapter VRAM and the cgroup RAM budget at admission, then rechecks VRAM after shape teardown before allocating paint. Work started by other applications can still consume headroom during inference; the existing reserves stay enforced.
+
+The Statistics report records current and peak PyTorch memory, physical-adapter VRAM, worker RSS, cgroup anonymous/file memory, system RAM and swap at stage boundaries. If a textured Hunyuan worker fails before saving its output, the most recent trace is retained in `last-worker-memory.json` under the configured `--state-dir`, including when cleanup is still pending. The error shows the original generation failure and the cleanup status separately. After the shared lease verifies that the worker scope and adapter are clear, the same page can retry or reset.
 
 ## Smallest useful comparison
 

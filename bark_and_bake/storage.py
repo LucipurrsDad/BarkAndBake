@@ -66,14 +66,19 @@ class AssetStorage:
 
     @staticmethod
     def report(directory: Path) -> dict:
-        path = directory / "generation_report.json"
-        try:
-            if path.is_symlink() or path.stat().st_size > 2 * 1024**2:
+        def read(path):
+            try:
+                if path.is_symlink() or path.stat().st_size > 2 * 1024**2:
+                    return {}
+                data = json.loads(path.read_text())
+                return data if isinstance(data, dict) else {}
+            except (OSError, ValueError):
                 return {}
-            data = json.loads(path.read_text())
-            return data if isinstance(data, dict) else {}
-        except (OSError, ValueError):
-            return {}
+
+        data = read(directory / "generation_report.json")
+        if provenance := read(directory / "reference_provenance.json"):
+            data["reference_provenance"] = provenance
+        return data
 
     def verify_textured_input(self, asset: SavedAsset, *, needs_reference: bool = False) -> None:
         if asset.textured is None:

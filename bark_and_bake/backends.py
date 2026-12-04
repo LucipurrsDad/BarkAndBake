@@ -3,8 +3,11 @@
 """Backend contract and out-of-process adapter for a separately installed engine."""
 
 from dataclasses import dataclass
+from functools import cached_property
 import os
 from pathlib import Path
+import re
+import subprocess
 from tempfile import TemporaryDirectory
 from threading import Event
 from typing import Callable, Protocol
@@ -20,7 +23,10 @@ from bark_and_bake.models import (
 )
 from bark_and_bake.reference import UPLOAD_LIMIT, check_image
 from bark_and_bake.storage import AssetStorage
-from hy3dpaint.host_memory import current_cgroup
+from hy3dpaint.host_memory import (
+    MIB, MIN_GPU_ALLOCATOR_BYTES, ResourceLimit, current_cgroup, gpu_allocator_budget, gpu_limits, host_sample,
+    launch_limits, paint_face_ceiling,
+)
 from hy3dpaint.residency import write_json
 
 
@@ -59,6 +65,10 @@ class BackendRouter:
             return backend.run(request, cancelled, progress)
         return self.primary.run(request, cancelled, progress)
 
+    def recover_worker(self):
+        recover = getattr(self.primary, "recover_worker", None)
+        return recover() if recover else "This backend cannot recheck cleanup."
+
 
 @dataclass(frozen=True)
 class HunyuanConfig:
@@ -73,6 +83,7 @@ class HunyuanConfig:
     texturing: bool = True
     model_path: str = "tencent/Hunyuan3D-2.1"
     subfolder: str = "hunyuan3d-dit-v2-1"
+    device: str = "cuda"
 
 
 class HunyuanWorker:
@@ -93,6 +104,53 @@ class HunyuanWorker:
         self.capabilities = Capabilities(frozenset(operations), contour=not config.multi_view,
                                          ray_comparison=not config.multi_view, barking=config.texturing,
                                          multi_view=config.multi_view, text_reference=config.text_reference)
+
+    def recover_worker(self):
+        return self.jobs.recover(startup=False)
+
+    @cached_property
+    def _vram_counter(self):
+        counters = {path.resolve() for path in Path("/sys/class/drm").glob("card*/device/mem_info_vram_used")}
+        visibility = ("CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "GPU_DEVICE_ORDINAL")
+        if (len(counters) == 1 and self.config.device in ("cuda", "cuda:0")
+                and not any(key in os.environ for key in visibility)):
+            return counters.pop()
+        # Resolve the worker's HIP ordinal exactly for filtered or multi-GPU hosts.
+        code = ("import sys, torch; from hy3dpaint.resources import rocm_pci_address; "
+                "print(rocm_pci_address(torch.device(sys.argv[1]).index or 0))")
+        try:
+            result = subprocess.run([str(self.config.python), "-c", code, self.config.device],
+                                    cwd=self.config.entrypoint.parent, capture_output=True, text=True,
+                                    timeout=15, check=True)
+            pci = result.stdout.strip().splitlines()[-1]
+        except (OSError, subprocess.SubprocessError, IndexError):
+            return None
+        if re.fullmatch(r"[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]", pci):
+            return Path("/sys/bus/pci/devices") / pci / "mem_info_vram_used"
+        return None
+
+    def paint_budget(self, octree, reconstruct):
+        """Preview next-worker limits; the new guarded process rechecks admission."""
+        try:
+            _, ram, _ = launch_limits(host_sample())
+            faces = paint_face_ceiling(ram, int(octree), reconstruct=reconstruct)
+            counter = self._vram_counter
+            if counter is None:
+                gpu = "Live VRAM counter unavailable; the worker checks its selected GPU before inference."
+            else:
+                total = int(counter.with_name("mem_info_vram_total").read_text())
+                free = max(0, total - int(counter.read_text()))
+                reserve, manual_cap = gpu_limits()
+                allocator = gpu_allocator_budget(free, reserve, manual_cap)
+                gpu = (f"GPU `{counter.parent.name}`: {free // MIB:,}/{total // MIB:,} MiB free; "
+                       f"{allocator // MIB:,} MiB after reserves.")
+                if allocator < MIN_GPU_ALLOCATOR_BYTES:
+                    return 0, f"{gpu} PBR requires at least {MIN_GPU_ALLOCATOR_BYTES // MIB:,} MiB after reserves."
+        except (OSError, ResourceLimit, ValueError) as error:
+            return 0, f"Could not admit paint with the current memory budget: {error}"
+        if not faces:
+            return 0, f"{gpu} Available system RAM cannot admit paint at this extraction resolution."
+        return faces, f"{gpu} System RAM allows up to {faces:,} painted triangles at this extraction resolution."
 
     def _check_installation(self, op: Operation) -> None:
         if not self.config.entrypoint.is_file() or not os.access(self.config.python, os.X_OK):

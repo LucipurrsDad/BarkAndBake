@@ -5,6 +5,7 @@
 import fcntl
 from pathlib import Path
 from secrets import token_hex
+import sys
 
 from fastapi import FastAPI, Request, Response
 import gradio as gr
@@ -12,6 +13,9 @@ import uvicorn
 
 from bark_and_bake.backends import BackendRouter, DisconnectedBackend, HunyuanConfig, HunyuanWorker
 from bark_and_bake.controller import SessionController
+from bark_and_bake.guarded_job import GuardedJobs
+from bark_and_bake.image_backend import ImageWorker
+from bark_and_bake.image_models import ImageModelLibrary
 from bark_and_bake.model_library import ModelLibrary
 from bark_and_bake.native_backend import NativeWorker, PROFILES
 from bark_and_bake.reference import UPLOAD_LIMIT, bark_animation
@@ -22,7 +26,8 @@ from bark_and_bake.ui import MainWindow
 class Application:
     def __init__(self, store: Path, state: Path, config: HunyuanConfig | None, *,
                  dark: bool = True, library: ModelLibrary | None = None, native_cli: Path | None = None,
-                 trellis_detail_cli: Path | None = None):
+                 trellis_detail_cli: Path | None = None, image_library: Path | None = None,
+                 image_python: Path | None = None):
         self.storage = AssetStorage(store)
         self.state = state
         self.state.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -38,7 +43,13 @@ class Application:
             self.backend = BackendRouter(self.hunyuan, {key: native for key in PROFILES})
             self.native_choices = PROFILES
             self.native_detail_available = native.detail_available
-        self.controller = SessionController(self.backend, self.storage)
+        models = image_library or (library.root / "image" if library else None)
+        self.image_worker = None
+        if models is not None:
+            runtime = image_python or (config.python if config else Path(sys.executable))
+            jobs = self.hunyuan.jobs if self.hunyuan else GuardedJobs(self.storage, self.state / "jobs")
+            self.image_worker = ImageWorker(ImageModelLibrary(models), runtime, jobs)
+        self.controller = SessionController(self.backend, self.storage, self.image_worker)
         self.dark = dark
         self.library = library
 
@@ -77,7 +88,9 @@ class Application:
                 raise RuntimeError("An application already owns this state directory.") from error
             if self.hunyuan:
                 bark_animation(self.hunyuan.config.assets)
-                warning = self.hunyuan.jobs.recover()
+            jobs = self.image_worker.jobs if self.image_worker else self.hunyuan.jobs if self.hunyuan else None
+            if jobs:
+                warning = jobs.recover()
                 if warning:
                     print(warning, flush=True)
             preference_key = self.state / "preferences.key"
@@ -85,7 +98,8 @@ class Application:
                 preference_key.touch(mode=0o600)
                 preference_key.write_text(token_hex(32))
             window = MainWindow(self.controller, preference_key.read_text(), dark=self.dark, library=self.library,
-                                 native_choices=self.native_choices, native_detail_available=self.native_detail_available)
+                                native_choices=self.native_choices, native_detail_available=self.native_detail_available,
+                                paint_budget=self.hunyuan.paint_budget if self.hunyuan else None)
             app = self.web_app(window)
             try:
                 uvicorn.run(app, host=host, port=port, access_log=False)

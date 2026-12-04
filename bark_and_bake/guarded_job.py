@@ -3,18 +3,24 @@
 """Shared subprocess lifecycle for generation adapters."""
 
 import json
+import logging
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
 import sys
+from threading import Lock
 from time import monotonic
 from uuid import uuid4
 
 from bark_and_bake.models import BackendError, Cancelled
-from hy3dpaint.host_memory import ResourceLimit, current_cgroup
-from hy3dpaint.residency import reservation, status
+from hy3dpaint.host_memory import MIB, ResourceLimit, current_cgroup
+from hy3dpaint.residency import reservation, status, write_json
+
+
+log = logging.getLogger(__name__)
 
 
 def read_record(path: Path, limit: int) -> dict | list:
@@ -25,11 +31,12 @@ def read_record(path: Path, limit: int) -> dict | list:
     return json.loads(data)
 
 
-def supervised(reason, folder, worker):
+def supervised(reason, folder, worker, *, no_swap=False):
     scope = os.environ.get("BARK_WORKER_SCOPE")
     if not scope or scope != current_cgroup().name:
         raise BackendError("Launch Bark & Bake in its systemd user scope before starting backend work.")
-    return [sys.executable, "-u", "-m", "scripts.watchdog", "--wait", "--reason", reason,
+    policy = ["--no-swap"] if no_swap else []
+    return [sys.executable, "-u", "-m", "scripts.watchdog", "--wait", *policy, "--reason", reason,
             "--frontend-scope", scope, "--lifecycle", str(folder / "lifecycle.json"),
             "--", "nice", "-n", "5", *worker]
 
@@ -40,6 +47,7 @@ class GuardedJobs:
         self.queue_root = queue_root
         self.queue_root.mkdir(mode=0o700, exist_ok=True)
         self._abandoned: tuple[Path, ...] = ()
+        self._recovery_lock = Lock()
 
     def _discard(self, folder):
         record = folder / "outputs.json"
@@ -56,27 +64,61 @@ class GuardedJobs:
                 shutil.rmtree(path)
 
     def recover(self, *, startup=True):
-        if startup:
-            self._abandoned = tuple(path for path in self.queue_root.iterdir()
-                                    if path.is_dir() and not path.is_symlink())
-        if not self._abandoned:
-            return None
-        try:
-            with reservation("Bark & Bake frontend recovery"):
-                for path in self._abandoned:
-                    if path.is_dir():
-                        self._discard(path)
-                        shutil.rmtree(path)
-                self._abandoned = ()
-        except (OSError, ValueError, ResourceLimit) as error:
-            return f"Previous request recovery pending: {error}"
+        with self._recovery_lock:
+            if startup:
+                self._abandoned = tuple(path for path in self.queue_root.iterdir()
+                                        if path.is_dir() and not path.is_symlink())
+            if not self._abandoned:
+                return None
+            try:
+                with reservation("Bark & Bake frontend recovery"):
+                    for path in self._abandoned:
+                        if path.is_dir():
+                            self._discard(path)
+                            shutil.rmtree(path)
+                    self._abandoned = ()
+            except (OSError, ValueError, ResourceLimit) as error:
+                return f"Previous request recovery pending: {error}"
         return None
+
+    def _retain_failure(self, folder, detail, settled):
+        trace = folder / "memory.json"
+        if not trace.is_file():
+            return
+        try:
+            write_json(self.queue_root.parent / "last-worker-memory.json",
+                       {"error": detail, "settled": settled, "boundaries": read_record(trace, 256 * 1024)})
+        except (OSError, ValueError):
+            log.exception("Could not retain the failed worker's memory trace")
 
     @staticmethod
     def _tail(path, limit=3000):
         with path.open("rb") as stream:
             stream.seek(max(0, path.stat().st_size - limit))
             return stream.read(limit).decode(errors="replace").strip()
+
+    def _failure_detail(self, folder, log_path, response, returncode):
+        detail = response.get("error")
+        try:
+            trace = read_record(folder / "memory.json", 256 * 1024)
+            if isinstance(trace, dict) and trace.get("kind") == "image worker peaks":
+                if trace.get("desktop_reserve_breached"):
+                    stage = "image inference"
+                    if (progress_path := folder / "progress.json").is_file():
+                        stage = read_record(progress_path, 8192).get("description", stage)
+                    peak = int(trace["peak_adapter_vram_bytes"]) // MIB
+                    reserve = int(trace.get("desktop_reserve_bytes", 0)) // MIB
+                    total = int(trace.get("adapter_total_bytes", 0)) // MIB
+                    limit = (f" of {total:,} MiB, crossing the {reserve:,} MiB desktop reserve."
+                             if total and reserve else ", crossing the configured desktop reserve.")
+                    return (f"GPU memory limit reached (last reported stage: {stage}). "
+                            f"Adapter usage peaked at {peak:,} MiB{limit} "
+                            "The image was not published; the previous reference is intact.")
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            pass
+        if detail:
+            return detail
+        return re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", self._tail(log_path)) or f"Worker exit {returncode}."
 
     @staticmethod
     def _wait(child, lifecycle, updates, cancelled, progress):
@@ -135,14 +177,27 @@ class GuardedJobs:
                 self._wait(child, lifecycle, updates, cancelled, progress)
             finally:
                 settled = self._settle(child, lifecycle)
+            response_file = folder / "response.json"
+            try:
+                response = read_record(response_file, 2 * 1024**2) if response_file.exists() else {}
+                if not isinstance(response, dict):
+                    raise ValueError("Invalid backend response.")
+            except (OSError, ValueError):
+                if settled:
+                    raise
+                response = {}
             if not settled:
-                raise BackendError("Backend resource reclamation was not verified.", settled=False)
+                worker_error = self._failure_detail(folder, log_path, response, child.returncode)
+                cleanup = "Worker cleanup is still unverified. Heavyweight jobs remain blocked until it clears."
+                detail = f"{worker_error}\n\n{cleanup}" if worker_error else cleanup
+                self._retain_failure(folder, detail, settled)
+                raise BackendError(detail, settled=False)
             if cancelled.is_set():
                 raise Cancelled("Cancelled. The worker has released its resources.")
-            response_file = folder / "response.json"
-            response = read_record(response_file, 2 * 1024**2) if response_file.exists() else {}
             if child.returncode or "error" in response:
-                raise BackendError(response.get("error") or self._tail(log_path) or f"Worker exit {child.returncode}.")
+                detail = self._failure_detail(folder, log_path, response, child.returncode)
+                self._retain_failure(folder, detail, settled)
+                raise BackendError(detail)
             if not isinstance(response.get("result"), list):
                 raise BackendError("The backend did not return a valid result.")
             return finish(folder, response["result"])
@@ -156,4 +211,9 @@ class GuardedJobs:
                     self._discard(folder)
                     shutil.rmtree(folder)
                 except (OSError, ValueError) as error:
+                    with self._recovery_lock:
+                        self._abandoned += (folder,)
                     raise BackendError(f"Backend output cleanup could not be verified: {error}", settled=False) from error
+            else:
+                with self._recovery_lock:
+                    self._abandoned += (folder,)

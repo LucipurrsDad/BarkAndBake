@@ -5,12 +5,14 @@
 import asyncio
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import replace
 from io import BytesIO
 import json
 import os
 from pathlib import Path
 import struct
+import sys
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
@@ -115,6 +117,17 @@ class ApplicationTests(unittest.TestCase):
             self.call()
         with self.assertRaisesRegex(BackendError, "cleanup"):
             self.controller.reset(self.page)
+
+    def test_same_page_reopens_only_after_backend_verifies_cleanup(self):
+        self.fake.failure = BackendError("Worker failed", settled=False)
+        with self.assertRaisesRegex(BackendError, "Worker failed"):
+            self.call()
+        self.fake.failure = None
+        self.fake.recover_worker = lambda: "Previous worker cleanup pending: GPU still occupied."
+        with self.assertRaisesRegex(BackendError, "GPU still occupied"):
+            self.call()
+        self.fake.recover_worker = lambda: None
+        self.assertIs(self.call(), self.fake.output)
 
     def test_invalid_settings_and_unsupported_operation(self):
         with self.assertRaisesRegex(ValueError, "integer"):
@@ -271,6 +284,109 @@ class ApplicationTests(unittest.TestCase):
         with self.assertRaisesRegex(BackendError, "RealESRGAN checkpoint is missing"):
             worker.run(request, Event(), lambda *_: None)
         self.assertEqual(list(worker.queue_root.iterdir()), [])
+
+    def test_hunyuan_paint_limits_use_live_adapter_memory_and_requested_octree(self):
+        mib = 1024**2
+        counter = self.root / "mem_info_vram_used"
+        counter.with_name("mem_info_vram_total").write_text(str(16384 * mib))
+        worker = HunyuanWorker(HunyuanConfig(self.root / "entry.py", Path("/usr/bin/python3"), None,
+                                            self.root / "art"), self.storage, self.root / "jobs")
+        worker.__dict__["_vram_counter"] = counter
+        with (patch.dict(os.environ, HUNYUAN_GPU_CAP_MIB="0", HUNYUAN_VRAM_RESERVE_MIB="2048"),
+              patch("bark_and_bake.backends.launch_limits", return_value=(0, 23 * 1024 * mib, 0))):
+            counter.write_text(str(5000 * mib))
+            ceiling, detail = worker.paint_budget(256, False)
+            self.assertEqual(ceiling, 0)
+            self.assertIn("PBR requires at least 8,192 MiB", detail)
+            counter.write_text(str(4000 * mib))
+            ceiling, detail = worker.paint_budget(256, False)
+            self.assertGreater(ceiling, 1000)
+            self.assertLess(ceiling, 160_000)
+            self.assertIn(f"{ceiling:,} painted triangles", detail)
+            self.assertEqual(worker.paint_budget(512, False)[0], 0)
+
+    def test_hunyuan_budget_never_changes_a_selection_without_confirmation(self):
+        window = MainWindow(self.controller, "test", native_choices=PROFILES,
+                            paint_budget=lambda *_: (90_000, "Current budget"))
+        slider, detail, accept, generate = window._paint_limits("", 256, False, 160_000)
+        self.assertNotIn("value", slider)
+        self.assertIn("160,000", detail)
+        self.assertTrue(accept["visible"])
+        self.assertFalse(generate["interactive"])
+        slider, _, _, generate = window._paint_limits("", 256, False, 160_000, accept=True)
+        self.assertEqual(slider["value"], 90_000)
+        self.assertEqual(slider["maximum"], 90_000)
+        self.assertTrue(generate["interactive"])
+        slider, _, _, generate = window._paint_limits("", 256, False, 80_000)
+        self.assertEqual(slider["maximum"], 90_000)
+        self.assertNotIn("value", slider)
+        self.assertTrue(generate["interactive"])
+        self.assertTrue(window._paint_limits("native:trellis2", 256, False, 160_000)[-1]["interactive"])
+
+    def test_failed_worker_memory_survives_job_cleanup(self):
+        jobs = GuardedJobs(self.storage, self.root / "jobs")
+        detail = "GPU desktop reserve reached"
+        boundaries = [{"boundary": "GPU guard rejected checkpoint", "torch_reserved_mib": 7012}]
+
+        def prepare(folder):
+            (folder / "memory.json").write_text(json.dumps(boundaries))
+            (folder / "response.json").write_text(json.dumps({"error": detail}))
+            return [sys.executable, "-c", "raise SystemExit(1)"], None
+
+        with self.assertRaisesRegex(BackendError, detail):
+            jobs.run(Event(), lambda *_: None, prepare, lambda *_: self.fail("Failed worker published an asset"))
+        self.assertEqual(list(jobs.queue_root.iterdir()), [])
+        self.assertEqual(read_record(self.root / "last-worker-memory.json", 8192),
+                         {"error": detail, "settled": True, "boundaries": boundaries})
+
+    def test_image_vram_failure_reports_the_limit_instead_of_loading_progress(self):
+        jobs = GuardedJobs(self.storage, self.root / "jobs")
+
+        def prepare(folder):
+            mib = 1024**2
+            (folder / "memory.json").write_text(json.dumps({
+                "kind": "image worker peaks", "desktop_reserve_breached": True,
+                "peak_adapter_vram_bytes": 16113 * mib, "adapter_total_bytes": 16304 * mib,
+                "desktop_reserve_bytes": 2048 * mib,
+            }))
+            (folder / "progress.json").write_text(json.dumps({"fraction": .59375, "description": "Diffusion 27/48"}))
+            (folder / "lifecycle.json").write_text(json.dumps({"version": 1, "settled": False}))
+            return [sys.executable, "-c", "import sys; sys.stderr.write('Loading weights: 100%'); sys.exit(75)"], None
+
+        with self.assertRaises(BackendError) as error:
+            jobs.run(Event(), lambda *_: None, prepare, lambda *_: self.fail("Unverified PNG was published"))
+        self.assertFalse(error.exception.settled)
+        self.assertIn("Diffusion 27/48", str(error.exception))
+        self.assertIn("16,113 MiB of 16,304 MiB", str(error.exception))
+        self.assertIn("2,048 MiB desktop reserve", str(error.exception))
+        self.assertIn("cleanup is still unverified", str(error.exception))
+        self.assertNotIn("Loading weights", str(error.exception))
+
+    def test_unsettled_worker_does_not_hide_original_error_or_discard_ledger(self):
+        jobs = GuardedJobs(self.storage, self.root / "jobs")
+        detail = "Paint targeted views: Only 1851 MiB of GPU headroom remains"
+        boundaries = [{"boundary": "GPU guard rejected checkpoint", "adapter_vram_free_mib": 1851}]
+
+        def prepare(folder):
+            (folder / "memory.json").write_text(json.dumps(boundaries))
+            (folder / "response.json").write_text(json.dumps({"error": detail}))
+            (folder / "lifecycle.json").write_text(json.dumps({"version": 1, "settled": False}))
+            return [sys.executable, "-c", "raise SystemExit(1)"], None
+
+        with self.assertRaisesRegex(BackendError, "Only 1851 MiB") as error:
+            jobs.run(Event(), lambda *_: None, prepare, lambda *_: self.fail("Unverified worker published an asset"))
+        self.assertFalse(error.exception.settled)
+        self.assertIn("cleanup is still unverified", str(error.exception))
+        self.assertEqual(len(list(jobs.queue_root.iterdir())), 1)
+        trace = read_record(self.root / "last-worker-memory.json", 8192)
+        self.assertEqual(trace["boundaries"], boundaries)
+        self.assertFalse(trace["settled"])
+        with patch("bark_and_bake.guarded_job.reservation", side_effect=ResourceLimit("GPU still busy")):
+            self.assertIn("GPU still busy", jobs.recover(startup=False))
+            self.assertEqual(len(list(jobs.queue_root.iterdir())), 1)
+        with patch("bark_and_bake.guarded_job.reservation", return_value=nullcontext()):
+            self.assertIsNone(jobs.recover(startup=False))
+        self.assertEqual(list(jobs.queue_root.iterdir()), [])
 
     def test_checkpoint_library_and_worker_flags(self):
         root = self.root / "checkpoints"

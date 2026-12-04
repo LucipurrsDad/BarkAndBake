@@ -10,7 +10,7 @@
 │   ├── landmark-ab.yml                    # Synthetic landmark A/B checks
 │   ├── landmark-mesh.yml                  # Synthetic contour and mesh checks
 │   └── research-inspection.yml            # Existing inspection and research controls
-├── README.md                              # Start here: prepare and upload a reference still
+├── README.md                              # Start here: create or import a reference
 ├── FILETREE.md                            # This source inventory
 ├── SESSION.md                             # Public source and research status
 ├── LICENSES/GPL-3.0-only.txt              # License for standalone code with SPDX headers
@@ -22,8 +22,13 @@
 │   ├── __main__.py                         # Guarded command-line startup and backend configuration
 │   ├── application.py                     # Frontend composition, mounting and instance ownership
 │   ├── backends.py                        # Typed backend protocol and out-of-process Hunyuan adapter
-│   ├── controller.py                      # Session, reset and cancellation ownership
+│   ├── controller.py                      # Session, reference review, job and cancellation ownership
 │   ├── guarded_job.py                     # Shared subprocess, cleanup and worker lifecycle
+│   ├── image_attention.py                 # Z-Image native attention with a bounded fallback workspace
+│   ├── image_backend.py                   # Guarded image worker adapter and lossless reference
+│   ├── image_models.py                    # Image profile capabilities, local discovery and validation
+│   ├── image_runner.py                    # Native ROCm diffusion, offloading and telemetry
+│   ├── image_ui.py                        # Initial image/import screen and mandatory reference review
 │   ├── legacy_dino.py                      # Worker-side DINOv2 checkpoint layout compatibility
 │   ├── model_library.py                   # Trusted local Hunyuan shape checkpoint discovery
 │   ├── models.py                          # Requests, results, capabilities and validation
@@ -41,6 +46,7 @@
 │   ├── application-licenses.md            # Independent and external dependency terms
 │   ├── application-validation.md          # Locked A/B protocol and acceptance evidence
 │   ├── backend-interface.md               # Typed contract and legacy worker interchange
+│   ├── image-models.md                    # Image workflow, installation, licensing and benchmark status
 │   ├── model-lab.md                       # Model picker setup and hardware-specific evaluation plan
 │   ├── reference-preparation.md           # Exact chromakey, training audit and framing evidence
 │   ├── landmark-vision.md                 # Landmark correspondence benchmark
@@ -50,14 +56,18 @@
 │   ├── host_memory.py                     # Linux kernel memory admission and accounting
 │   └── residency.py                       # Shared lease and reclamation checks
 ├── scripts/
+│   ├── benchmark_image_models.py          # Guarded fixed-seed comparison for six reference subjects
 │   ├── close_native_geometry.py           # Headless Blender voxel remesh and closed geometry export
 │   ├── compare_app_outputs.py             # Numeric and decoded-pixel A/B comparison
 │   ├── launch_model_lab.sh                # Isolated model-lab launch and model folder selection
 │   ├── model_files.json                   # Pinned weight sizes and hashes (metadata only)
 │   ├── prepare_reference_key.py           # Straight-alpha PNG prep from a still
 │   ├── landmark_vision.py                 # Independent landmark proposal methods
+│   ├── setup_image_models.py              # Install official, unbundled image-model snapshots
 │   ├── setup_model_library.py             # Create and verify a user-supplied models folder
 │   └── watchdog.py                        # systemd-scoped external command supervision
-├── tests/test_application.py              # Model-free frontend, adapter and session tests
+├── tests/
+│   ├── test_application.py                # Model-free frontend, adapter and session tests
+│   └── test_image_workflow.py             # Reference authority, cancellation and quality policy tests
 └── tools/ray_reconstruction.py            # Analytical sparse-ray allocation and AO filtering
 ```
